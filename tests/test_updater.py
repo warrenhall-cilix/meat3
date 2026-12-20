@@ -162,6 +162,7 @@ class TestUpdater(unittest.TestCase):
     def test_newest_release_by_number(self):
         self.assertEqual(U.Updater.newest_release("v0.9.0 v0.10.0 fg-kit-1 v1.0 v0.2.9 v0.11.0-rc1"), "v0.10.0")
         self.assertEqual(U.Updater.newest_release("fg-kit-1"), "")
+        self.assertEqual(U.Updater.newest_release("v0.3.1 v69.420"), "v0.3.1")      # the master pointer is no version
 
     def test_own_clone_unpublished_build(self):
         u, _, _ = self.managed(commit="0" * 40)

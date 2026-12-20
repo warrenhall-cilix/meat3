@@ -5,7 +5,7 @@
 name: release
 on:
   push:
-    tags: ['v*']
+    tags: ['v*.*.*']          # vX.Y.Z only: v69.420 (version.yml) is a pointer, not a release
   workflow_call:
     inputs:
       tag: {type: string, required: true}

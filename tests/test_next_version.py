@@ -21,6 +21,9 @@ class NextVersion(unittest.TestCase):
     def test_other_tags_are_ignored(self):
         self.assertEqual(N.next_tag(["fg-kit-1", "v1.2", "before-merge", "v0.3.0-rc1"], ["minor"], (0, 2, 0)), "v0.3.0")
 
+    def test_master_pointer_is_no_version(self):
+        self.assertEqual(N.next_tag(["v0.3.1", "v69.420"], [], (0, 2, 0)), "v0.3.2")
+
     def test_pkgbuild_is_the_start(self):
         self.assertEqual(N.pkgbuild_version(), (0, 2, 0))
 

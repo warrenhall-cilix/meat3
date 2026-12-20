@@ -165,10 +165,10 @@ class Updater:
             commits = [ln for ln in out.splitlines() if ln.strip()]
             st["behind"], st["commits"] = len(commits), commits[:30]
             # release tags on the upstream side of HEAD: the dialog leads with "release vX.Y.Z available"
-            rc, tags = self._git(src, owner, "tag", "--merged", up, "--no-merged", base, "--list", "v*",
+            rc, tags = self._git(src, owner, "tag", "--merged", up, "--no-merged", base, "--list", "v*.*.*",
                                  "--sort=-v:refname")
             st["releases"] = [t.strip() for t in tags.splitlines() if t.strip()] if rc == 0 else []
-            rc, cur = self._git(src, owner, "describe", "--tags", "--abbrev=0", "--match", "v*", base)
+            rc, cur = self._git(src, owner, "describe", "--tags", "--abbrev=0", "--match", "v*.*.*", base)
             st["current_release"] = cur.strip() if rc == 0 else ""
         finally:
             with self.lock:

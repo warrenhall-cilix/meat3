@@ -29,7 +29,7 @@ sha256sums=()
 pkgver() {
     # the tag the workflow builds from, or the checkout's describe when run by hand
     local v
-    v="$(git -C "$_srcroot" describe --tags --match 'v*' 2>/dev/null | sed 's/^v//; s/-/+/; s/-/./g')"
+    v="$(git -C "$_srcroot" describe --tags --match 'v*.*.*' 2>/dev/null | sed 's/^v//; s/-/+/; s/-/./g')"
     echo "${v:-0.2.0}"
 }
 
