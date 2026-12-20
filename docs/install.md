@@ -124,12 +124,15 @@ Use any of these:
 - **TUI:** press `u` in `meat3-tui`.
 - **Terminal:** run `sudo /opt/meat3/update.sh`.
 
+Updates install the newest release (`vX.Y.Z`), not every change on GitHub. Every pull request merged into
+`master` makes one (docs/development.md, "Releases").
+
 meat³ keeps its own copy of the source in `/var/lib/meat3/src` and updates from that, so you can delete the folder
 you installed from. It follows the repository and branch you installed from. If that folder has no GitHub (https)
 upstream, for example a branch from a bundle file, updates use the folder itself and it has to stay.
 
 The update does the following:
-1. Fetches the latest version from GitHub.
+1. Fetches the newest release from GitHub.
 2. Reinstalls and restarts `meat3d`.
 3. Rebuilds `meat3_smu` only if its source changed.
 4. Re-checks distro packages only if the installer changed.

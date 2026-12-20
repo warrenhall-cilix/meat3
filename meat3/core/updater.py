@@ -4,8 +4,8 @@ The daemon (root) keeps its own clone in /var/lib/meat3/src, so nothing depends 
 installed from. The installer records in /opt/meat3: UPDATE_URL and UPDATE_BRANCH (what to clone), COMMIT
 (what is installed) and OWNER (who installed it).
 
-* check: makes the clone when it is missing, else fetches, then counts and lists the commits not installed
-  yet. Runs in a thread; status() is instant.
+* check: makes the clone when it is missing, else fetches, then counts and lists the commits between what is
+  installed and the newest release (the highest vX.Y.Z tag; unreleased commits on the branch are not offered). Runs in a thread; status() is instant.
 * start: launches /opt/meat3/update.sh (the root-owned copy the installer made) in its own transient
   systemd unit, because the installer restarts meat3d and would otherwise kill its own parent.
 
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import threading
@@ -88,8 +89,16 @@ class Updater:
         except KeyError:
             return False
 
+    @staticmethod
+    def newest_release(tags: str) -> str:
+        """The highest vX.Y.Z of git tag output, compared as numbers; "" when there is none."""
+        found = [(tuple(int(x) for x in m.groups()), t) for t in tags.split()
+                 if (m := re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", t))]
+        return max(found)[1] if found else ""
+
     def _fetch(self, src: str, owner: str) -> tuple[str, str, str]:
-        """Bring the clone or checkout up to date: (installed commit or "", upstream ref, error)."""
+        """Bring the clone or checkout up to date: (installed commit or "", what to update to, error). For meat3's own
+        clone that is the newest release; "" when none is published yet."""
         if src != self.copy:
             rc, out = self._git(src, owner, "fetch", "--quiet")
             return "HEAD", "@{u}", self._git_error("fetch", out) if rc else ""
@@ -109,10 +118,12 @@ class Updater:
                 shutil.rmtree(src, ignore_errors=True)        # a half-made clone must not look like a good one
         if rc:
             return "", "", self._git_error(what, out)
+        rc, tags = self._git(src, owner, "tag", "-l", "v*")
+        up = self.newest_release(tags if rc == 0 else "")
         commit = self._read("COMMIT")
         if commit and self._git(src, owner, "cat-file", "-e", commit + "^{commit}")[0]:
             commit = ""
-        return commit, f"origin/{branch}", ""
+        return commit, up, ""
 
     @staticmethod
     def _git_error(what: str, out: str) -> str:
@@ -138,6 +149,9 @@ class Updater:
                 return
             base, up, st["error"] = self._fetch(src, owner)
             if st["error"]:
+                return
+            if not up:                # no release published yet: nothing to offer
+                st["behind"] = 0
                 return
             if not base:              # a build that was never published: there is nothing to count from
                 rc, out = self._git(src, owner, "log", "-1", "--format=%h %s", up)

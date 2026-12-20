@@ -198,13 +198,16 @@ These are in addition to [PROTOCOL.md](../PROTOCOL.md):
 
 ## Releases
 
-Versions are `vX.Y.Z` tags. `tools/release.sh 0.2.1` bumps `meat3/__init__.py` and the PKGBUILD,
-commits, tags and pushes; the `release` workflow then runs the tests on Arch, builds the package,
-attaches it to a GitHub release and refreshes the pacman repository on the `gh-pages` branch
-(`docs/install.md` has the user side). Between tags, `git describe --tags` is the version string
-the daemon and the installer record.
+Versions are `vX.Y.Z` tags, and every pull request merged into `master` makes one: the `version` workflow
+tags the merge commit with the next version (`packaging/next_version.py`: label the pull request `major` or
+`minor`; anything else is a patch), then calls the `release` workflow, which runs the tests on Arch, builds the
+package, attaches it to a GitHub release and refreshes the pacman repository on the `gh-pages` branch
+(`docs/install.md` has the user side). A push to `master` that is not a merged pull request makes no release.
+The update button installs the newest `vX.Y.Z` release, never commits between releases. The tag is the version:
+`meat3/__init__.py` and the PKGBUILD's `pkgver` only give the starting point before the first tag.
+`tools/release.sh` still cuts one by hand.
 
 ## Commits
 
-Run the tests before pushing. The update buttons pull with `--ff-only`, so never rewrite history
-on `master`.
+Changes reach `master` through pull requests. Run the tests before pushing. Never rewrite history on
+`master`: developers' checkouts pull with `--ff-only`.

@@ -128,6 +128,7 @@ class TestUpdater(unittest.TestCase):
         for n in ("one", "two"):
             git("commit", "-q", "--allow-empty", "-m", n)
             ids.append(git("rev-parse", "HEAD"))
+        git("tag", "v0.3.0")                                      # "two" is the newest release
         os.remove(os.path.join(self.prefix, "SOURCE"))
         shutil.rmtree(self.src)                                   # the folder it was installed from is gone
         for name, text in (("UPDATE_URL", repo), ("UPDATE_BRANCH", "master"), ("OWNER", "alice"),
@@ -141,13 +142,26 @@ class TestUpdater(unittest.TestCase):
         u.check(wait=True)
         st = u.status()
         self.assertEqual((st["error"], st["behind"], [c.split(" ", 1)[1] for c in st["commits"]]), ("", 1, ["two"]))
-        git("commit", "-q", "--allow-empty", "-m", "three")       # the second check fetches into the clone
+        git("commit", "-q", "--allow-empty", "-m", "three")       # not released: not offered
         u.check(wait=True)
-        self.assertEqual(u.status()["behind"], 2)
+        self.assertEqual(u.status()["behind"], 1)
+        git("tag", "v0.10.0")                                     # released, and newer than v0.3.0 by number
+        u.check(wait=True)
+        self.assertEqual((u.status()["behind"], u.status()["releases"]), (2, ["v0.10.0", "v0.3.0"]))  # newest first
         with open(os.path.join(self.prefix, "COMMIT"), "w") as f:
             f.write(git("rev-parse", "HEAD"))
         u.check(wait=True)
         self.assertEqual((u.status()["behind"], u.status()["error"]), (0, ""))
+
+    def test_own_clone_without_any_release(self):
+        u, _, git = self.managed()
+        git("tag", "-d", "v0.3.0")
+        u.check(wait=True)
+        self.assertEqual((u.status()["error"], u.status()["behind"]), ("", 0))
+
+    def test_newest_release_by_number(self):
+        self.assertEqual(U.Updater.newest_release("v0.9.0 v0.10.0 fg-kit-1 v1.0 v0.2.9 v0.11.0-rc1"), "v0.10.0")
+        self.assertEqual(U.Updater.newest_release("fg-kit-1"), "")
 
     def test_own_clone_unpublished_build(self):
         u, _, _ = self.managed(commit="0" * 40)

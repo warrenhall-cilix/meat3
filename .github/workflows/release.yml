@@ -1,4 +1,4 @@
-# On every v* tag: build the Arch package, publish it as a GitHub release asset and refresh the pacman
+# On every v* tag (a tag pushed by hand, or called by version.yml after a merged pull request): build the Arch package, publish it as a GitHub release asset and refresh the pacman
 # repository on the gh-pages branch (https://warrenhall-cilix.github.io/meat3/arch/). The Wendy's Double Baconator
 # Vulkan layer (wdb/) is built first, in the Steam Runtime sniper container, and goes into the package and onto the
 # release as a kit tarball (which packaging/install.sh downloads when a machine has no docker or podman).
@@ -6,9 +6,15 @@ name: release
 on:
   push:
     tags: ['v*']
+  workflow_call:
+    inputs:
+      tag: {type: string, required: true}
 permissions:
   contents: write
   pages: write
+env:
+  # a tag pushed by GITHUB_TOKEN starts no workflow, so version.yml calls this one and names the tag
+  TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
   layer:
     runs-on: ubuntu-latest
@@ -16,17 +22,17 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
+        with: {fetch-depth: 0, ref: "refs/tags/${{ inputs.tag || github.ref_name }}"}
       - name: build in the sniper container (runs check-abi.sh inside)
-        run: WDB_VERSION="$GITHUB_REF_NAME" wdb/scripts/build-sniper.sh
+        run: WDB_VERSION="$TAG" wdb/scripts/build-sniper.sh
       - name: check the ABI of the library that is shipped
         run: wdb/scripts/check-abi.sh wdb/build-sniper/libVkLayer_wdb_afr.so
       - name: collect the kit and the library
         run: |
           mkdir -p layer-out
-          cp "wdb/dist/wdb-$GITHUB_REF_NAME-x86_64.tar.gz" layer-out/
+          cp "wdb/dist/wdb-$TAG-x86_64.tar.gz" layer-out/
           cp wdb/build-sniper/libVkLayer_wdb_afr.so layer-out/
-          cd layer-out && sha256sum "wdb-$GITHUB_REF_NAME-x86_64.tar.gz" > "wdb-$GITHUB_REF_NAME-x86_64.tar.gz.sha256"
+          cd layer-out && sha256sum "wdb-$TAG-x86_64.tar.gz" > "wdb-$TAG-x86_64.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
         with: {name: wdb-layer, path: layer-out/*}
   arch:
@@ -36,9 +42,9 @@ jobs:
       image: archlinux:base-devel
       options: --user root
     steps:
-      - run: pacman -Syu --noconfirm git python sudo
+      - run: pacman -Syu --noconfirm git python python-pytest sudo
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
+        with: {fetch-depth: 0, ref: "refs/tags/${{ inputs.tag || github.ref_name }}"}
       - name: layer from the sniper build (the package is built without it when this is missing)
         id: layer
         continue-on-error: true
@@ -55,7 +61,7 @@ jobs:
       - name: unprivileged build user (makepkg refuses root; the updater tests assume a checkout owned by the user who runs them)
         run: useradd -m build && chown -R build "$GITHUB_WORKSPACE"
       - name: tests
-        run: sudo -u build python -m unittest discover -s tests -p 'test_*.py'
+        run: sudo -u build python -B -m pytest -q -p no:cacheprovider --ignore tests/test_gui_smoke.py tests
       - name: build package
         run: |
           cd packaging/arch
@@ -90,4 +96,5 @@ jobs:
             packaging/arch/*.pkg.tar.zst
             layer-out/wdb-*.tar.gz
             layer-out/wdb-*.tar.gz.sha256
+          tag_name: ${{ env.TAG }}
           generate_release_notes: true

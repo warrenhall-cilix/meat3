@@ -64,10 +64,17 @@ if ! g pull --ff-only; then
     exit 1
 fi
 else
-# meat3's own clone: nobody edits it, so it is simply set to what is published.
+# meat3's own clone: nobody edits it, so it is simply set to the newest release (the highest vX.Y.Z tag).
 g remote set-url origin "$MEAT3_UPDATE_URL"
 g fetch --quiet --tags --force origin "+refs/heads/$MEAT3_UPDATE_BRANCH:refs/remotes/origin/$MEAT3_UPDATE_BRANCH"
-g checkout --quiet --force -B "$MEAT3_UPDATE_BRANCH" "refs/remotes/origin/$MEAT3_UPDATE_BRANCH"
+release="$(g tag -l 'v*' | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -n 1 || true)"
+if [[ -z "$release" ]]; then
+    echo "No release of meat3 is published yet: nothing to install. Nothing was changed."
+    exit 0
+fi
+echo "== newest release: $release"
+g checkout --quiet --force -B "$MEAT3_UPDATE_BRANCH" "refs/tags/$release"
+g branch --quiet --set-upstream-to "origin/$MEAT3_UPDATE_BRANCH" "$MEAT3_UPDATE_BRANCH"
 old="$(g rev-parse --quiet --verify "$OLD^{commit}" 2>/dev/null || true)"     # empty: the installed build is not on GitHub
 fi
 new="$(g rev-parse HEAD)"

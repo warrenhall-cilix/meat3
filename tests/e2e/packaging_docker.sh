@@ -208,6 +208,7 @@ PYEOF
     echo "== D4h meat3's own clone: installed from a folder that is then deleted (the update button as meat3d runs it)"
     sudo git config --global --add safe.directory '*'             # root clones a local stand-in for GitHub owned by tester
     UPURL=file:///home/tester/meat3-origin.git
+    ( cd /home/tester/other && git pull -q && git tag v0.3.0 && git push -q origin v0.3.0 )   # the release the clone follows
     git clone -q /home/tester/meat3-origin.git /home/tester/Downloads-meat3
     ( cd /home/tester/Downloads-meat3 && env MEAT3_UPDATE_URL=$UPURL MEAT3_UPDATE_BRANCH=main ./packaging/install.sh --no-deps --no-kmod --no-baconator ) >"$OUT/d4h.log" 2>&1 && ok "exit 0" || { bad "install.sh exited $?"; tail -20 "$OUT/d4h.log"; }
     rm -rf /home/tester/Downloads-meat3
@@ -215,7 +216,9 @@ PYEOF
     upd() { sudo python3 -c 'import sys; sys.path.insert(0, "/opt/meat3"); from meat3.core.updater import Updater; u = Updater(); u.check(wait=True); s = u.status(); print("behind=%s error=%s" % (s["behind"], s["error"]))'; }
     check "check: up to date, folder gone" bash -c "$(declare -f upd); upd | tee $OUT/d4h-check0 | grep -qx 'behind=0 error='"
     ( cd /home/tester/other && git pull -q && echo "# e2e own clone" >> README.md && git commit -qam "e2e: own clone" && git push -q origin main )
-    check "check: sees the new commit" bash -c "$(declare -f upd); upd | tee $OUT/d4h-check1 | grep -qx 'behind=1 error='"
+    check "check: a commit that is not released is not offered" bash -c "$(declare -f upd); upd | grep -qx 'behind=0 error='"
+    ( cd /home/tester/other && git tag v0.3.1 && git push -q origin v0.3.1 )
+    check "check: sees the new release" bash -c "$(declare -f upd); upd | tee $OUT/d4h-check1 | grep -qx 'behind=1 error='"
     sudo env -u SUDO_USER bash -c "cd / && /opt/meat3/update.sh /var/lib/meat3/src" >"$OUT/d4h2.log" 2>&1 && ok "update exit 0" || { bad "update exited $?"; tail -30 "$OUT/d4h2.log"; }
     check "the update is installed" bash -c "grep -q 'e2e own clone' /opt/meat3/README.md && grep -q 'e2e: own clone' $OUT/d4h2.log"
     check "still records the same URL, branch and user" bash -c "[ \"\$(cat /opt/meat3/UPDATE_URL) \$(cat /opt/meat3/UPDATE_BRANCH) \$(cat /opt/meat3/OWNER)\" = '$UPURL main tester' ]"
