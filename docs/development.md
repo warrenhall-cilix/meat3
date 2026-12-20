@@ -83,7 +83,7 @@ sudo python3 -m meat3.daemon --once                           # real hardware: p
 ## Tests
 
 ```sh
-python3 -m unittest discover -s tests                         # 221 tests, a few seconds
+python3 -m pytest -q tests                                    # needs pytest; GUI tests are skipped without PySide6
 QT_QPA_PLATFORM=offscreen python3 tests/test_gui_smoke.py     # GUI smoke test
 ```
 
@@ -150,7 +150,7 @@ to the same branch cancels the run in progress.
 
 | Job | What it runs | Locally |
 |---|---|---|
-| `python` (3.13, 3.14) | the meat3 unit tests | `python3 -B -m unittest discover -s tests` |
+| `python` (3.13, 3.14) | the meat3 unit tests | `python3 -B -m pytest -q --ignore tests/test_gui_smoke.py tests` |
 | `layer` | generator check, native layer build, `ctest` | `python3 wdb/codegen/gen.py --check`, then in `wdb/`: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -- -j4 && ctest --test-dir build --output-on-failure` |
 | `lavapipe` (mirror, afr) | the two lavapipe benches in Docker, natively on x86_64 | `WDB_LAVAPIPE_PLATFORM=linux/amd64 wdb/scripts/test-mirror-lavapipe.sh` (and `test-afr-lavapipe.sh`); on an arm64 Mac leave the variable unset |
 | `sniper` | release build in the Steam Runtime sniper SDK with the ABI check; the kit tarball is uploaded as an artifact | `wdb/scripts/build-sniper.sh` |
@@ -162,7 +162,7 @@ first run each week, and runs after a Dockerfile change, pay the `apt-get`. A ba
 (the load step only warns). When a bench fails, its log directory (`lavapipe-logs` for mirror,
 `lavapipe-logs-afr` for afr) is uploaded as the `lavapipe-logs-<bench>` artifact. The workflow sets
 `defaults.run.shell: bash` so pipelines run with `pipefail`; keep it, as the default shell would hide a failing
-`unittest | tee`. The shellcheck findings in the notes were measured with 0.11.0; the runner has Ubuntu's 0.9.0. Actions are pinned by commit;
+`pytest | tee`. The shellcheck findings in the notes were measured with 0.11.0; the runner has Ubuntu's 0.9.0. Actions are pinned by commit;
 when updating one, change the commit and the release named in the trailing comment together. Check a change to the
 workflow with `actionlint`.
 

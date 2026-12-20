@@ -34,11 +34,13 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python }}
-      - name: unit tests (standard library only; the GUI smoke test is not run in CI)
-        run: python3 -B -m unittest discover -s tests 2>&1 | tee "$RUNNER_TEMP/unittest.log"
+      - name: pytest (several test files are written for it; unittest would not run their tests)
+        run: python3 -m pip install --quiet 'pytest>=8,<10'
+      - name: unit tests (no PySide6 here, so the GUI tests are skipped; the GUI smoke test is not run in CI)
+        run: python3 -B -m pytest -q -p no:cacheprovider --ignore tests/test_gui_smoke.py tests 2>&1 | tee "$RUNNER_TEMP/pytest.log"
       - name: summary
         if: always()
-        run: grep -E '^(Ran|OK|FAILED|ERROR)' "$RUNNER_TEMP/unittest.log" >> "$GITHUB_STEP_SUMMARY" || true
+        run: grep -E '^(FAILED|ERROR)|(passed|failed|error).* in ' "$RUNNER_TEMP/pytest.log" >> "$GITHUB_STEP_SUMMARY" || true
 
   layer:
     name: layer build, unit tests, generator check
