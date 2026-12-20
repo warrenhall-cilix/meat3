@@ -1,0 +1,48 @@
+# A pull request merged into master becomes a release: the next vX.Y.Z tag (packaging/next_version.py: label
+# "major" or "minor" on the pull request, else a patch), then release.yml builds and publishes it. A push to master
+# that is not a merged pull request makes no release. meat3's updater installs the newest vX.Y.Z release.
+name: version
+on:
+  push:
+    branches: [master]
+permissions:
+  contents: write
+  pages: write
+  pull-requests: read
+concurrency:
+  group: version
+  cancel-in-progress: false
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: {fetch-depth: 0}
+      - name: the merged pull request and its labels
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "master")][0]')
+          if [ -z "$pr" ] || [ "$pr" = null ]; then echo "not a merged pull request: no release"; echo "number=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "number=$(jq -r .number <<<"$pr")" >> "$GITHUB_OUTPUT"
+          echo "labels=$(jq -r '[.labels[].name] | join(",")' <<<"$pr")" >> "$GITHUB_OUTPUT"
+      - name: next version, tagged
+        id: next
+        if: steps.pr.outputs.number != ''
+        env:
+          LABELS: ${{ steps.pr.outputs.labels }}
+        run: |
+          tag=$(python3 packaging/next_version.py --labels "$LABELS")
+          git tag -a "$tag" -m "$tag: pull request #${{ steps.pr.outputs.number }}" "$GITHUB_SHA"
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com push origin "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release $tag from pull request #${{ steps.pr.outputs.number }} (labels: ${LABELS:-none})" >> "$GITHUB_STEP_SUMMARY"
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
