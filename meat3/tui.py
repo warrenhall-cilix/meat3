@@ -509,7 +509,7 @@ class Tui:
             elif u.get("behind"):
                 commits = u.get("commits") or []
                 if not u.get("can_update"):
-                    self.flash(f"{u['behind']} updates available; only the owner of the git checkout can install them")
+                    self.flash(f"{u['behind']} updates available; only the user who installed meat3 can install them")
                     return
                 if self.prompt(f"{u['behind']} new: {commits[0][8:70] if commits else ''}… install now? type y: ") != "y":
                     return

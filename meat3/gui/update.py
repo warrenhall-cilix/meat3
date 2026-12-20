@@ -92,7 +92,7 @@ class UpdateDialog(QDialog):
         elif u.get("error"):
             self.head.setText(f"Installed {inst}. <b>Can't check for updates:</b> {html.escape(u['error'])}")
         elif u.get("behind"):
-            who = "" if u.get("can_update") else " (only the owner of the meat³ git checkout can install them)"
+            who = "" if u.get("can_update") else " (only the user who installed meat³ can install them)"
             rel = u.get("releases") or []
             if rel:
                 self.head.setText(f"Installed {inst}. <b>Release {html.escape(rel[0])} available</b>"

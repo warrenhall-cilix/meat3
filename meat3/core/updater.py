@@ -1,26 +1,32 @@
 """Self-update, driven by the daemon: check GitHub for new commits, then pull + reinstall.
 
-The installer records the git checkout it installed from in /opt/meat3/SOURCE. The daemon (root):
+The daemon (root) keeps its own clone in /var/lib/meat3/src, so nothing depends on the folder meat3 was
+installed from. The installer records in /opt/meat3: UPDATE_URL and UPDATE_BRANCH (what to clone), COMMIT
+(what is installed) and OWNER (who installed it).
 
-* check: `git fetch` in that checkout, run as the checkout's owner so .git never gets root-owned
-  files, then counts and lists the commits not installed yet. Runs in a thread; status() is instant.
+* check: makes the clone when it is missing, else fetches, then counts and lists the commits not installed
+  yet. Runs in a thread; status() is instant.
 * start: launches /opt/meat3/update.sh (the root-owned copy the installer made) in its own transient
   systemd unit, because the installer restarts meat3d and would otherwise kill its own parent.
-  update.sh pulls as the owner and runs the checkout's packaging/install.sh.
 
-Only the checkout's owner (or root) may start an update: it runs that user's code as root, which they
-could already do with sudo; other members of the meat3 group can't.
+A checkout meat3 cannot clone by itself (its remote is a local path, its branch has no upstream) is recorded in
+SOURCE instead and used in place: git then runs as the checkout's owner so .git never gets root-owned files.
+
+Only the user who installed meat3 (or the checkout's owner, or root) may start an update: it runs an installer
+as root, which they could already do with sudo; other members of the meat3 group can't.
 """
 from __future__ import annotations
 
 import os
 import pwd
+import shutil
 import subprocess
 import threading
 import time
 from typing import Callable, Optional
 
 PREFIX = "/opt/meat3"
+COPY = "/var/lib/meat3/src"          # packaging/update.sh and install.sh --uninstall name it too
 LOG = "/run/meat3/update.log"
 UNIT = "meat3-update"
 
@@ -34,8 +40,8 @@ def _run(cmd: list[str], timeout: float = 60) -> tuple[int, str]:
 
 
 class Updater:
-    def __init__(self, prefix: str = PREFIX, run: Callable = _run, log_path: str = LOG):
-        self.prefix, self.run, self.log_path = prefix, run, log_path
+    def __init__(self, prefix: str = PREFIX, run: Callable = _run, log_path: str = LOG, copy: str = COPY):
+        self.prefix, self.run, self.log_path, self.copy = prefix, run, log_path, copy
         self.lock = threading.Lock()
         self.checking = False
         self.state: dict = {"checked": 0.0, "behind": None, "commits": [], "error": "", "releases": [],
@@ -50,12 +56,15 @@ class Updater:
             return ""
 
     def source(self) -> tuple[Optional[str], Optional[str], str]:
-        """(checkout path, owner name, error)."""
+        """(path of the clone or checkout, name of the user who may update, error)."""
+        if self._read("UPDATE_URL"):
+            return self.copy, self._read("OWNER") or "root", ""
         src = self._read("SOURCE")
         if not src:
-            return None, None, "installed without a git checkout (re-run packaging/install.sh from a git clone)"
+            return None, None, "this install does not record where its updates come from (a package is updated by the package manager)"
         if not os.path.isdir(os.path.join(src, ".git")):
-            return None, None, f"{src} is not a git checkout"
+            return None, None, (f"the folder meat3 was installed from is gone ({src}); run packaging/install.sh "
+                                "once from a new clone")
         try:
             owner = pwd.getpwuid(os.stat(src).st_uid).pw_name
         except (OSError, KeyError) as e:
@@ -64,7 +73,9 @@ class Updater:
 
     def _git(self, src: str, owner: str, *args: str, timeout: float = 60) -> tuple[int, str]:
         cmd = ["git", "-C", src, *args]
-        if os.geteuid() == 0 and owner != "root":
+        if src == self.copy:
+            cmd = ["env", "GIT_TERMINAL_PROMPT=0"] + cmd
+        elif os.geteuid() == 0 and owner != "root":
             cmd = ["runuser", "-u", owner, "--"] + cmd
         return self.run(cmd, timeout=timeout)
 
@@ -76,6 +87,36 @@ class Updater:
             return owner is not None and pwd.getpwuid(uid).pw_name == owner
         except KeyError:
             return False
+
+    def _fetch(self, src: str, owner: str) -> tuple[str, str, str]:
+        """Bring the clone or checkout up to date: (installed commit or "", upstream ref, error)."""
+        if src != self.copy:
+            rc, out = self._git(src, owner, "fetch", "--quiet")
+            return "HEAD", "@{u}", self._git_error("fetch", out) if rc else ""
+        url, branch = self._read("UPDATE_URL"), self._read("UPDATE_BRANCH") or "master"
+        if os.path.isdir(os.path.join(src, ".git")):
+            self._git(src, owner, "remote", "set-url", "origin", url)
+            rc, out = self._git(src, owner, "fetch", "--quiet", "--tags", "--force", "origin",
+                                f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+            what = "fetch"
+        else:
+            shutil.rmtree(src, ignore_errors=True)
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            rc, out = self.run(["env", "GIT_TERMINAL_PROMPT=0", "git", "clone", "--quiet", "--branch", branch, url, src],
+                               timeout=600)
+            what = "clone"
+            if rc:
+                shutil.rmtree(src, ignore_errors=True)        # a half-made clone must not look like a good one
+        if rc:
+            return "", "", self._git_error(what, out)
+        commit = self._read("COMMIT")
+        if commit and self._git(src, owner, "cat-file", "-e", commit + "^{commit}")[0]:
+            commit = ""
+        return commit, f"origin/{branch}", ""
+
+    @staticmethod
+    def _git_error(what: str, out: str) -> str:
+        return f"git {what} failed" + (": " + out.splitlines()[-1] if out else "")
 
     # ------------------------------------------------------------------ check
     def check(self, wait: bool = False) -> None:
@@ -95,21 +136,25 @@ class Updater:
             if err:
                 st["error"] = err
                 return
-            rc, out = self._git(src, owner, "fetch", "--quiet", timeout=60)
-            if rc:
-                st["error"] = "git fetch failed: " + out.splitlines()[-1] if out else "git fetch failed"
+            base, up, st["error"] = self._fetch(src, owner)
+            if st["error"]:
                 return
-            rc, out = self._git(src, owner, "log", "--format=%h %s", "HEAD..@{u}")
+            if not base:              # a build that was never published: there is nothing to count from
+                rc, out = self._git(src, owner, "log", "-1", "--format=%h %s", up)
+                st["behind"] = 1
+                st["commits"] = [out, "(the installed build is not on GitHub; updating replaces it with this version)"]
+                return
+            rc, out = self._git(src, owner, "log", "--format=%h %s", f"{base}..{up}")
             if rc:
                 st["error"] = "no upstream branch: " + out
                 return
             commits = [ln for ln in out.splitlines() if ln.strip()]
             st["behind"], st["commits"] = len(commits), commits[:30]
             # release tags on the upstream side of HEAD: the dialog leads with "release vX.Y.Z available"
-            rc, tags = self._git(src, owner, "tag", "--merged", "@{u}", "--no-merged", "HEAD", "--list", "v*",
+            rc, tags = self._git(src, owner, "tag", "--merged", up, "--no-merged", base, "--list", "v*",
                                  "--sort=-v:refname")
             st["releases"] = [t.strip() for t in tags.splitlines() if t.strip()] if rc == 0 else []
-            rc, cur = self._git(src, owner, "describe", "--tags", "--abbrev=0", "--match", "v*")
+            rc, cur = self._git(src, owner, "describe", "--tags", "--abbrev=0", "--match", "v*", base)
             st["current_release"] = cur.strip() if rc == 0 else ""
         finally:
             with self.lock:

@@ -83,7 +83,7 @@ class TestUpdater(unittest.TestCase):
         os.remove(os.path.join(self.prefix, "SOURCE"))
         u = self.up(FakeRun())
         u.check(wait=True)
-        self.assertIn("without a git checkout", u.status()["error"])
+        self.assertIn("does not record where", u.status()["error"])
         self.assertFalse(u.start()[0])
 
     def test_start_runs_in_own_unit(self):
@@ -113,6 +113,68 @@ class TestUpdater(unittest.TestCase):
         with open(self.log, "w") as f:
             f.write("\n".join(f"line {i}" for i in range(100)))
         self.assertEqual(self.up(FakeRun()).log_tail(3), ["line 97", "line 98", "line 99"])
+
+    # ---- meat3's own clone: nothing depends on the folder it was installed from
+    def managed(self, commit="", run=U._run):
+        """A published repository with two commits, and an install that records its URL; returns (updater, commits)."""
+        import subprocess
+        repo = os.path.join(self.tmp, "published")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@x", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@x")
+        def git(*a):
+            return subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True, env=env).stdout.strip()
+        os.makedirs(repo)
+        git("init", "-q", "-b", "master")
+        ids = []
+        for n in ("one", "two"):
+            git("commit", "-q", "--allow-empty", "-m", n)
+            ids.append(git("rev-parse", "HEAD"))
+        os.remove(os.path.join(self.prefix, "SOURCE"))
+        shutil.rmtree(self.src)                                   # the folder it was installed from is gone
+        for name, text in (("UPDATE_URL", repo), ("UPDATE_BRANCH", "master"), ("OWNER", "alice"),
+                           ("COMMIT", commit or ids[0])):
+            with open(os.path.join(self.prefix, name), "w") as f:
+                f.write(text + "\n")
+        return U.Updater(prefix=self.prefix, run=run, log_path=self.log, copy=os.path.join(self.tmp, "var", "src")), ids, git
+
+    def test_own_clone_is_made_and_followed(self):
+        u, ids, git = self.managed()
+        u.check(wait=True)
+        st = u.status()
+        self.assertEqual((st["error"], st["behind"], [c.split(" ", 1)[1] for c in st["commits"]]), ("", 1, ["two"]))
+        git("commit", "-q", "--allow-empty", "-m", "three")       # the second check fetches into the clone
+        u.check(wait=True)
+        self.assertEqual(u.status()["behind"], 2)
+        with open(os.path.join(self.prefix, "COMMIT"), "w") as f:
+            f.write(git("rev-parse", "HEAD"))
+        u.check(wait=True)
+        self.assertEqual((u.status()["behind"], u.status()["error"]), (0, ""))
+
+    def test_own_clone_unpublished_build(self):
+        u, _, _ = self.managed(commit="0" * 40)
+        u.check(wait=True)
+        st = u.status()
+        self.assertEqual((st["error"], st["behind"]), ("", 1))
+        self.assertIn("not on GitHub", st["commits"][1])
+
+    def test_own_clone_failure_leaves_nothing_behind(self):
+        u, _, _ = self.managed()
+        with open(os.path.join(self.prefix, "UPDATE_URL"), "w") as f:
+            f.write(os.path.join(self.tmp, "nowhere"))
+        u.check(wait=True)
+        self.assertIn("git clone failed", u.status()["error"])
+        self.assertFalse(os.path.exists(u.copy))
+
+    def test_own_clone_start_and_who_may(self):
+        run = FakeRun()
+        u, _, _ = self.managed(run=run)
+        self.assertTrue(u.start()[0])
+        sr = next(c for c in run.calls if c[0] == "systemd-run")
+        self.assertEqual(sr[-1], u.copy)
+        self.assertIn("--setenv=SUDO_USER=alice", sr)
+        with mock.patch.object(U.pwd, "getpwuid", side_effect=lambda uid: mock.Mock(pw_name={7: "alice"}.get(uid, "bob"))):
+            self.assertTrue(u.may_start(7))
+            self.assertFalse(u.may_start(8))
+            self.assertTrue(u.may_start(0))
 
 
 if __name__ == "__main__":

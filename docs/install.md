@@ -122,19 +122,23 @@ Use any of these:
   a tagged release, and counts commits otherwise. The daemon checks GitHub every six hours and the
   app every minute while open.
 - **TUI:** press `u` in `meat3-tui`.
-- **Terminal:** run `~/meat3/packaging/update.sh`, or the update script in your own checkout.
+- **Terminal:** run `sudo /opt/meat3/update.sh`.
+
+meat³ keeps its own copy of the source in `/var/lib/meat3/src` and updates from that, so you can delete the folder
+you installed from. It follows the repository and branch you installed from. If that folder has no GitHub (https)
+upstream, for example a branch from a bundle file, updates use the folder itself and it has to stay.
 
 The update does the following:
-1. Pulls from GitHub with `git pull --ff-only`.
+1. Fetches the latest version from GitHub.
 2. Reinstalls and restarts `meat3d`.
 3. Rebuilds `meat3_smu` only if its source changed.
 4. Re-checks distro packages only if the installer changed.
 
 Reopen the desktop app afterwards to load the new version.
 
-The buttons in the desktop app and TUI only work for the user who owns the git checkout, because
-the daemon runs that checkout's installer as root. If you've edited files in the checkout, the pull
-fails and the update stops. Stash or discard your changes, then try again.
+The buttons in the desktop app and TUI only work for the user who installed meat³, because
+the daemon runs the installer as root. To work on meat³ itself, use your own checkout and
+`packaging/update.sh` or `packaging/install.sh` in it.
 
 ## Uninstalling
 
@@ -144,7 +148,7 @@ fails and the update stops. Stash or discard your changes, then try again.
 
 This removes:
 - the services;
-- `/opt/meat3`;
+- `/opt/meat3` and meat³'s own copy of the source, `/var/lib/meat3/src`;
 - the commands;
 - the desktop entry;
 - the Wendy's Double Baconator layer and its manifest;
@@ -152,6 +156,7 @@ This removes:
 
 It keeps:
 - `/etc/meat3/` (config and web token);
+- `/var/lib/meat3/` if it holds tuning results;
 - `/etc/modules-load.d/meat3.conf`;
 - `/etc/modprobe.d/meat3-it87.conf`.
 

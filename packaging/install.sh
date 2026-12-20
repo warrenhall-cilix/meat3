@@ -23,12 +23,13 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     for u in meat3-web.service meat3d.service; do      # one at a time: a missing unit fails the whole call
         sudo systemctl disable --now "$u" 2>/dev/null || true
     done
-    sudo rm -rf "$PREFIX" /etc/systemd/system/meat3d.service /etc/systemd/system/meat3-web.service /usr/local/bin/meat3-web /usr/local/bin/meat3 /usr/local/bin/meat3d /usr/local/bin/meat3-cotune /usr/local/bin/meat3-tui \
+    sudo rm -rf "$PREFIX" /var/lib/meat3/src /etc/systemd/system/meat3d.service /etc/systemd/system/meat3-web.service /usr/local/bin/meat3-web /usr/local/bin/meat3 /usr/local/bin/meat3d /usr/local/bin/meat3-cotune /usr/local/bin/meat3-tui \
         /usr/local/bin/meat3-gputune /usr/local/bin/meat3-skutable /usr/local/bin/meat3-smufw /usr/local/bin/meat3-fasttiming /usr/local/bin/meat3-stress /usr/local/bin/meat3-bin /usr/local/bin/meat3-baconator /usr/local/bin/meat3-fg /usr/share/applications/meat3.desktop /etc/modules-load.d/meat3-smu.conf /etc/tmpfiles.d/meat3.conf
     bcn_uninstall
     if command -v dkms >/dev/null && dkms status meat3_smu 2>/dev/null | grep -q meat3_smu; then
         sudo dkms remove meat3_smu/0.1 --all || true
     fi
+    sudo rmdir /var/lib/meat3 2>/dev/null || true            # only when empty: tuning results are kept
     sudo rm -rf /usr/src/meat3_smu-0.1
     sudo systemctl daemon-reload
     echo "meat3 removed (config kept in /etc/meat3)"; exit 0
@@ -94,10 +95,33 @@ OWNER="$SRC_OWNER"                              # for packaging/baconator.sh
 [[ $EUID -eq 0 && "$SRC_OWNER" != root ]] && GIT=(runuser -u "$SRC_OWNER" -- git -C "$SRC")
 VER="$("${GIT[@]}" describe --always --dirty 2>/dev/null || echo unknown)"
 echo "$VER" | sudo tee "$PREFIX/VERSION" >/dev/null
-if [[ -d "$SRC/.git" ]]; then                  # lets the GUI/TUI update button find this checkout
-    echo "$SRC" | sudo tee "$PREFIX/SOURCE" >/dev/null
-    sudo install -m 755 "$SRC/packaging/update.sh" "$PREFIX/update.sh"
+# Where updates come from. meat3d keeps its own clone of UPDATE_URL in /var/lib/meat3/src, so the folder this was installed
+# from can be deleted. Only a checkout it cannot clone by itself (a local path as remote, a branch without an upstream, a URL
+# with a login in it) is recorded in SOURCE instead, and has to stay where it is.
+UPD_URL="${MEAT3_UPDATE_URL:-}" UPD_BRANCH="${MEAT3_UPDATE_BRANCH:-master}"
+if [[ -z "$UPD_URL" && ! -e "$SRC/.git" ]]; then
+    UPD_URL=https://github.com/warrenhall-cilix/meat3.git              # a downloaded archive
+elif [[ -z "$UPD_URL" ]]; then
+    up_branch="$("${GIT[@]}" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+    up_remote="$("${GIT[@]}" config "branch.$up_branch.remote" 2>/dev/null || true)"
+    up_merge="$("${GIT[@]}" config "branch.$up_branch.merge" 2>/dev/null || true)"
+    if [[ -n "$up_remote" && -n "$up_merge" ]]; then
+        UPD_BRANCH="${up_merge#refs/heads/}"
+        UPD_URL="$("${GIT[@]}" remote get-url "$up_remote" 2>/dev/null || true)"
+        UPD_URL="${UPD_URL/#git@github.com:/https://github.com/}"
+        UPD_URL="${UPD_URL/#ssh:\/\/git@github.com\//https://github.com/}"
+        [[ "$UPD_URL" == https://* && "$UPD_URL" != *@* ]] || UPD_URL=""
+    fi
 fi
+{ "${GIT[@]}" rev-parse HEAD 2>/dev/null || true; } | sudo tee "$PREFIX/COMMIT" >/dev/null
+echo "$USER_NAME" | sudo tee "$PREFIX/OWNER" >/dev/null                # may press the update button (as may root)
+if [[ -n "$UPD_URL" ]]; then
+    echo "$UPD_URL" | sudo tee "$PREFIX/UPDATE_URL" >/dev/null
+    echo "$UPD_BRANCH" | sudo tee "$PREFIX/UPDATE_BRANCH" >/dev/null
+else
+    echo "$SRC" | sudo tee "$PREFIX/SOURCE" >/dev/null
+fi
+sudo install -m 755 "$SRC/packaging/update.sh" "$PREFIX/update.sh"
 
 sudo tee /usr/local/bin/meat3d >/dev/null <<EOF
 #!/bin/sh
@@ -208,7 +232,7 @@ else
 fi
 sudo /usr/local/bin/meat3-web --gen-token >/dev/null      # web UI login token (kept on reinstall)
 # flush everything to disk before the daemon (and maybe an overclocking test) starts: a hard hang soon
-# after an install otherwise leaves files such as VERSION/SOURCE empty, and the updater can't find the checkout
+# after an install otherwise leaves files such as VERSION/UPDATE_URL empty, and the updater doesn't know where to look
 sync
 sudo systemctl daemon-reload
 sudo systemctl enable meat3d.service

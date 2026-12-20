@@ -1,12 +1,35 @@
 #!/bin/bash
-# Update meat³ to the latest version from GitHub. Run as your normal user:
-#   ~/meat3/packaging/update.sh
+# Update meat³ to the latest version from GitHub:
+#   sudo /opt/meat3/update.sh             the installed meat3, from its own clone in /var/lib/meat3/src
+#   ~/meat3/packaging/update.sh           from your own checkout, as your normal user
 # Pulls, reinstalls to /opt/meat3, rebuilds the meat3_smu module only if it changed, restarts meat3d.
 # When the Wendy's Double Baconator layer is installed, install.sh rebuilds it if (and only if) wdb/ changed.
-# The GUI/TUI update button runs the installed copy (/opt/meat3/update.sh <checkout>) as root via meat3d;
+# The GUI/TUI update button runs the installed copy (/opt/meat3/update.sh <source>) as root via meat3d. In a user's checkout
 # git then runs as the checkout's owner so .git never gets root-owned files.
 set -euo pipefail
-SRC="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+PREFIX=/opt/meat3
+COPY=/var/lib/meat3/src                          # meat3's own clone, root-owned (meat3/core/updater.py makes it too)
+HERE="$(cd "$(dirname "$0")" && pwd)"
+if [[ -n "${1:-}" ]]; then SRC="$1"
+elif [[ "$HERE" == "$PREFIX" && -s "$PREFIX/UPDATE_URL" ]]; then SRC="$COPY"
+elif [[ "$HERE" == "$PREFIX" ]]; then SRC="$(cat "$PREFIX/SOURCE")"
+else SRC="$(cd "$HERE/.." && pwd)"; fi
+
+OWN=0 OLD=""
+if [[ "$SRC" == "$COPY" ]]; then
+    [[ $EUID -eq 0 ]] || { echo "run this with sudo"; exit 1; }
+    OWN=1
+    OLD="$(cat "$PREFIX/COMMIT" 2>/dev/null || true)"
+    MEAT3_UPDATE_URL="$(cat "$PREFIX/UPDATE_URL")"
+    MEAT3_UPDATE_BRANCH="$(cat "$PREFIX/UPDATE_BRANCH")"
+    SUDO_USER="$(cat "$PREFIX/OWNER")"           # install.sh keeps this user in group meat3
+    export MEAT3_UPDATE_URL MEAT3_UPDATE_BRANCH SUDO_USER GIT_TERMINAL_PROMPT=0
+    if [[ ! -d "$COPY/.git" ]]; then
+        echo "== fetching meat3 into $COPY"
+        rm -rf "$COPY"; mkdir -p "$(dirname "$COPY")"
+        git clone --quiet --branch "$MEAT3_UPDATE_BRANCH" "$MEAT3_UPDATE_URL" "$COPY"
+    fi
+fi
 cd "$SRC"
 OWNER="$(stat -c %U "$SRC")"
 g() {
@@ -14,6 +37,7 @@ g() {
 }
 echo "== meat3 update $(date '+%F %T') in $SRC"
 
+if [[ $OWN == 0 ]]; then
 # A branch without an upstream (one fetched from a bundle file, or a detached HEAD) has nothing for "git pull" to follow: say what to
 # do instead, before anything is touched.
 if ! g rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' >/dev/null 2>&1; then
@@ -39,28 +63,39 @@ if ! g pull --ff-only; then
     echo "throw them away with 'git checkout -- .', then run this again."
     exit 1
 fi
+else
+# meat3's own clone: nobody edits it, so it is simply set to what is published.
+g remote set-url origin "$MEAT3_UPDATE_URL"
+g fetch --quiet --tags --force origin "+refs/heads/$MEAT3_UPDATE_BRANCH:refs/remotes/origin/$MEAT3_UPDATE_BRANCH"
+g checkout --quiet --force -B "$MEAT3_UPDATE_BRANCH" "refs/remotes/origin/$MEAT3_UPDATE_BRANCH"
+old="$(g rev-parse --quiet --verify "$OLD^{commit}" 2>/dev/null || true)"     # empty: the installed build is not on GitHub
+fi
 new="$(g rev-parse HEAD)"
 
 if [[ "$old" == "$new" ]]; then
     echo "== already on the latest version ($(g describe --always)); reinstalling anyway"
+elif [[ -z "$old" ]]; then
+    echo "== installing $(g rev-parse --short "$new") (the installed build is not in the published history)"
 else
     echo "== updated $(g rev-parse --short "$old") -> $(g rev-parse --short "$new"):"
     g log --format='   %h %s' "$old..$new"
 fi
 
 FLAGS=(--no-deps)
-if [[ "$old" != "$new" ]] && ! g diff --quiet "$old" "$new" -- packaging/install.sh; then
+if [[ -z "$old" ]]; then
+    FLAGS=()                                     # unknown starting point: check everything
+elif [[ "$old" != "$new" ]] && ! g diff --quiet "$old" "$new" -- packaging/install.sh; then
     FLAGS=()                                     # installer changed: let it check dependencies again
 fi
-if [[ "$old" == "$new" ]] || g diff --quiet "$old" "$new" -- kmod/; then
+if [[ -n "$old" ]] && { [[ "$old" == "$new" ]] || g diff --quiet "$old" "$new" -- kmod/; }; then
     FLAGS+=(--no-kmod)                           # kernel module unchanged: skip the DKMS rebuild
 fi
 if [[ -e /usr/local/lib/meat3/wdb/libVkLayer_wdb_afr.so ]]; then
-    if [[ "$old" != "$new" ]] && ! g diff --quiet "$old" "$new" -- wdb/; then
+    if [[ -n "$old" && "$old" != "$new" ]] && ! g diff --quiet "$old" "$new" -- wdb/; then
         echo "== Wendy's Double Baconator layer changed: rebuilding it (a container build can take several minutes)"
     fi
 fi
-[[ $EUID -eq 0 ]] && export SUDO_USER="$OWNER"   # installer adds this user (not root) to group meat3
+[[ $EUID -eq 0 && $OWN == 0 ]] && export SUDO_USER="$OWNER"   # installer adds this user (not root) to group meat3
 "$SRC/packaging/install.sh" "${FLAGS[@]}"
 
 echo

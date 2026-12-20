@@ -650,7 +650,7 @@ class Handler(socketserver.StreamRequestHandler):
             return {"ok": True}
         if cmd == "update_start":
             if not self.updater.may_start(getattr(self, "uid", -1)):
-                return {"ok": False, "msg": "only the owner of the meat3 git checkout can update"}
+                return {"ok": False, "msg": "only the user who installed meat3 can update"}
             ok, msg = self.updater.start()
             print(f"meat3d: update_start -> {ok} {msg}")
             return {"ok": ok, "msg": msg}
