@@ -1,8 +1,7 @@
 # A pull request merged into master becomes a release: the next vX.Y.Z tag (packaging/next_version.py: label
 # "major" or "minor" on the pull request, else a patch), then release.yml builds and publishes it. A push to master
 # that is not a merged pull request makes no release. meat3's updater installs the newest vX.Y.Z release.
-# Every push to master also moves "v69.420" to it: a lightweight tag and a pre-release that always show master. It is
-# not a version: everything that reads versions takes vX.Y.Z only (three numbers), and git describe skips it.
+# Everything that reads versions takes vX.Y.Z only (three numbers): other tags are never a version.
 name: version
 on:
   push:
@@ -44,27 +43,6 @@ jobs:
           git push origin "refs/tags/$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "release $tag from pull request #${{ steps.pr.outputs.number }} (labels: ${LABELS:-none})" >> "$GITHUB_STEP_SUMMARY"
-  pointer:
-    needs: tag
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with: {fetch-depth: 0}
-      - name: move v69.420 to master and describe it
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git fetch --quiet --tags --force origin
-          real=$(git tag -l 'v*.*.*' | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -n 1)
-          git tag -f v69.420 "$GITHUB_SHA"
-          git push --force origin refs/tags/v69.420
-          notes="Always the newest code on master ($(git rev-parse --short "$GITHUB_SHA")), not a version of its own. The real version is ${real:-not released yet}: meat3's update button installs that one."
-          if gh release view v69.420 >/dev/null 2>&1; then
-            gh release edit v69.420 --notes "$notes" --prerelease --latest=false
-          else
-            gh release create v69.420 --title "v69.420 (follows master)" --notes "$notes" --prerelease --latest=false --verify-tag
-          fi
   release:
     needs: tag
     if: needs.tag.outputs.tag != ''
