@@ -84,7 +84,9 @@ class PinKeysTest(unittest.TestCase):
         t = tui.Tui.__new__(tui.Tui)
         t.pins_file = os.path.join(self.tmp, "tui.json")
         t.pins, t.hist, t.filter = [], {}, ""
-        t.view, t.sel, t.scroll = 1, {0: 0, 1: 0, 2: 0, 3: 0}, {0: 0, 1: 0, 2: 0, 3: 0}
+        t.view = 1
+        t.sel = {v: 0 for v in range(len(tui.VIEWS))}
+        t.scroll = {v: 0 for v in range(len(tui.VIEWS))}
         t.msg, t.msg_t = "", 0.0
         t.sensors = {sid: {"id": sid, "group": "GPU 0: Test/Temps", "label": sid, "unit": "°C", "value": 50}
                      for sid in ("a.t1", "a.t2", "a.t3")}

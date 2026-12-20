@@ -1,0 +1,111 @@
+processor	: 0
+vendor_id	: AuthenticAMD
+cpu family	: 26
+model		: 68
+model name	: AMD Fake Ryzen 7 9999X3D 8-Core Processor
+stepping	: 0
+microcode	: 0xb404023
+cpu MHz		: 4700.000
+cache size	: 1024 KB
+flags		: fpu vme sse4_2 avx avx2 avx512f avx512bw aes sha_ni svm hypervisor_not ibpb nx
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2
+bogomips	: 8000.00
+address sizes	: 48 bits physical, 48 bits virtual
+
+processor	: 1
+vendor_id	: AuthenticAMD
+cpu family	: 26
+model		: 68
+model name	: AMD Fake Ryzen 7 9999X3D 8-Core Processor
+stepping	: 0
+microcode	: 0xb404023
+cpu MHz		: 4700.000
+cache size	: 1024 KB
+flags		: fpu vme sse4_2 avx avx2 avx512f avx512bw aes sha_ni svm hypervisor_not ibpb nx
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2
+bogomips	: 8000.00
+address sizes	: 48 bits physical, 48 bits virtual
+
+processor	: 2
+vendor_id	: AuthenticAMD
+cpu family	: 26
+model		: 68
+model name	: AMD Fake Ryzen 7 9999X3D 8-Core Processor
+stepping	: 0
+microcode	: 0xb404023
+cpu MHz		: 4700.000
+cache size	: 1024 KB
+flags		: fpu vme sse4_2 avx avx2 avx512f avx512bw aes sha_ni svm hypervisor_not ibpb nx
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2
+bogomips	: 8000.00
+address sizes	: 48 bits physical, 48 bits virtual
+
+processor	: 3
+vendor_id	: AuthenticAMD
+cpu family	: 26
+model		: 68
+model name	: AMD Fake Ryzen 7 9999X3D 8-Core Processor
+stepping	: 0
+microcode	: 0xb404023
+cpu MHz		: 4700.000
+cache size	: 1024 KB
+flags		: fpu vme sse4_2 avx avx2 avx512f avx512bw aes sha_ni svm hypervisor_not ibpb nx
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2
+bogomips	: 8000.00
+address sizes	: 48 bits physical, 48 bits virtual
+
+processor	: 4
+vendor_id	: AuthenticAMD
+cpu family	: 26
+model		: 68
+model name	: AMD Fake Ryzen 7 9999X3D 8-Core Processor
+stepping	: 0
+microcode	: 0xb404023
+cpu MHz		: 4700.000
+cache size	: 1024 KB
+flags		: fpu vme sse4_2 avx avx2 avx512f avx512bw aes sha_ni svm hypervisor_not ibpb nx
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2
+bogomips	: 8000.00
+address sizes	: 48 bits physical, 48 bits virtual
+
+processor	: 5
+vendor_id	: AuthenticAMD
+cpu family	: 26
+model		: 68
+model name	: AMD Fake Ryzen 7 9999X3D 8-Core Processor
+stepping	: 0
+microcode	: 0xb404023
+cpu MHz		: 4700.000
+cache size	: 1024 KB
+flags		: fpu vme sse4_2 avx avx2 avx512f avx512bw aes sha_ni svm hypervisor_not ibpb nx
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2
+bogomips	: 8000.00
+address sizes	: 48 bits physical, 48 bits virtual
+
+processor	: 6
+vendor_id	: AuthenticAMD
+cpu family	: 26
+model		: 68
+model name	: AMD Fake Ryzen 7 9999X3D 8-Core Processor
+stepping	: 0
+microcode	: 0xb404023
+cpu MHz		: 4700.000
+cache size	: 1024 KB
+flags		: fpu vme sse4_2 avx avx2 avx512f avx512bw aes sha_ni svm hypervisor_not ibpb nx
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2
+bogomips	: 8000.00
+address sizes	: 48 bits physical, 48 bits virtual
+
+processor	: 7
+vendor_id	: AuthenticAMD
+cpu family	: 26
+model		: 68
+model name	: AMD Fake Ryzen 7 9999X3D 8-Core Processor
+stepping	: 0
+microcode	: 0xb404023
+cpu MHz		: 4700.000
+cache size	: 1024 KB
+flags		: fpu vme sse4_2 avx avx2 avx512f avx512bw aes sha_ni svm hypervisor_not ibpb nx
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2
+bogomips	: 8000.00
+address sizes	: 48 bits physical, 48 bits virtual

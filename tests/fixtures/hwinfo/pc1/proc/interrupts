@@ -1,0 +1,4 @@
+           CPU0       CPU1
+  1:       1234          0  IO-APIC   1-edge      i8042
+ 24:     500000     900000  PCI-MSI 0-edge      nvme0q1
+ NMI:          0          0   Non-maskable interrupts

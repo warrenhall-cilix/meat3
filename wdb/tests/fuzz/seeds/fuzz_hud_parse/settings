@@ -1,0 +1,4 @@
+WDB_HUD=full
+WDB_HUD_POS=bottom-left
+WDB_HUD_SCALE=2
+WDB_HUD_PERIOD_MS=250

@@ -77,6 +77,37 @@ Profiles are saved in `~/.config/meat3/profiles/<name>.json` as `{control id: va
 Choose which sensors the on-screen display shows, set the hotkey and generate the MangoHud config.
 See [osd.md](osd.md).
 
+### Wendy's Double Baconator
+
+![Wendy's Double Baconator, under the Experimental tab](screenshots/baconator-dark.png)
+
+Experimental alternate-frame rendering on two identical AMD GPUs. The tab stays a placeholder until you accept the
+notice on the Experimental tab. Then, from top to bottom:
+
+- **Status:** whether the Vulkan layer is installed (with the command to install it if not), the GPUs found and
+  whether they pair.
+- **Settings:** mode, the two GPUs, frame pattern, execution policy, HUD, the list of games, the one-card test mode and
+  the log level. A change the daemon rejects shows its message and the field goes back.
+- **Games, Pick from Steam:** next to the games list, *Pick from Steam…* lists the games installed in your Steam
+  libraries (including extra library folders and the Flatpak install; tools such as Proton are left out). Each game
+  shows the program name guessed from its install folder (the largest executable; a drop-down when there are
+  several). Select one or more, filter by name or app id, and *Add* puts the names into the list and saves them. Names
+  the daemon would refuse are greyed with the reason. The guess comes from the files, so check it against the Running
+  table after the first start; if no Steam library is found, type the names as before.
+- **Start a game with it:** the Steam launch options, to copy, and *In every listed game*, which writes a session file
+  (log out and in once, as for the OSD's MangoHud option).
+- **Running now:** one row per game that has the layer loaded, with frame rates on both cards, handover times and
+  the state of the second card.
+
+Settings take effect at the next game start. What it needs, what works and what does not are in
+[baconator.md](baconator.md). `meat3-baconator status`, `launch`, `set key=value`, `games`, `add-game <name or app id>`,
+`session on|off` and `doctor` do the same from a terminal.
+
+The large **Wendy's Double Baconator: On / Off** button at the top of the page (Experimental > Wendy's Double
+Baconator) is the master switch (Off after install): Off drops running games to one GPU within about a second and
+starts new ones without it. The tray menu has the same entry plus one that opens the page, the TUI's view `5` flips it with `b`, and `meat3-baconator on | off | toggle` does it from a terminal
+([baconator.md, The switch](baconator.md#the-switch)).
+
 ### Experimental
 
 ![Experimental tab](screenshots/experimental-dark.png)
@@ -95,6 +126,13 @@ the things that go below the driver and below AMD's firmware limits:
 Changes are written to `/etc/meat3/config.json` and the daemon re-reads them straight away. The
 controls themselves stay where they are (Overclock tab); this page only decides what they are allowed
 to do. See [rdna4.md](rdna4.md).
+
+### System
+
+HWiNFO-style hardware information with a tree and a details pane: summary, CPU, memory modules, PCI tree, disks and
+their health, GPUs, displays, USB, network, audio and the kernel and firmware. Read-only; serial numbers, UUIDs and MAC
+addresses are hidden until you switch them on. Details, what needs root and a no-install way to try it:
+[System tab](system.md).
 
 ### Themes
 
@@ -123,6 +161,7 @@ meat3-tui --interval 2     # refresh every 2 s
 | `2` | Sensors: everything, with min/max/avg. `/` filters |
 | `3` | Cores: per-core table and L3 by program |
 | `4` | Overclock: select a control and press Enter. Risky values ask you to type `yes` |
+| `5` | Wendy's Double Baconator: the switch, layer, GPU pairing, launch options and running games; `b` turns the switch On / Off (change settings in the desktop app or with `meat3-baconator`) |
 | `Tab` | Next view |
 | `o` | Toggle the OSD |
 | `h` | Change the OSD hotkey |

@@ -1,0 +1,31 @@
+#version 450
+// wdb_smoke: reads one value through every common descriptor type and writes them to out[0..11]
+// (UBO x4, SSBO, combined image sampler, storage image, uniform texel buffer, storage texel buffer,
+// dynamic UBO, dynamic SSBO, separate sampled image + sampler). The host knows each expected word.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std140) uniform Ubo { uvec4 v; } ubo;
+layout(set = 0, binding = 1, std430) readonly buffer SsboIn { uint a[]; } sin_;
+layout(set = 0, binding = 2, std430) writeonly buffer SsboOut { uint o[]; } sout;
+layout(set = 0, binding = 3) uniform usampler2D comb;
+layout(set = 0, binding = 4, r32ui) uniform readonly uimage2D simg;
+layout(set = 0, binding = 5) uniform utextureBuffer utb;
+layout(set = 0, binding = 6, r32ui) uniform readonly uimageBuffer stb;
+layout(set = 0, binding = 7, std140) uniform DynUbo { uvec4 v; } dubo;
+layout(set = 0, binding = 8, std430) readonly buffer DynSsbo { uint a[]; } dsb;
+layout(set = 0, binding = 9) uniform utexture2D sampled;
+layout(set = 0, binding = 10) uniform sampler smp;
+
+void main() {
+    sout.o[0] = ubo.v.x;
+    sout.o[1] = ubo.v.y;
+    sout.o[2] = ubo.v.z;
+    sout.o[3] = ubo.v.w;
+    sout.o[4] = sin_.a[0];
+    sout.o[5] = texelFetch(comb, ivec2(1, 0), 0).x;
+    sout.o[6] = imageLoad(simg, ivec2(0, 1)).x;
+    sout.o[7] = texelFetch(utb, 2).x;
+    sout.o[8] = imageLoad(stb, 3).x;
+    sout.o[9] = dubo.v.y;
+    sout.o[10] = dsb.a[0];
+    sout.o[11] = texture(usampler2D(sampled, smp), vec2(0.75, 0.75)).x;
+}

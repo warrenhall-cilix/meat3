@@ -1,0 +1,18 @@
+#version 450
+// Frame generation 1/4: luma of the newest source frame (mode 2: of the previous one) at half resolution (8 bit, one uint per pixel) into
+// luma buffer A (curB 0) or B.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D prevTex;
+layout(set = 0, binding = 1) uniform sampler2D curTex;
+layout(set = 0, binding = 3) buffer LA { uint a[]; };
+layout(set = 0, binding = 4) buffer LB { uint b[]; };
+layout(push_constant) uniform PC { int mode, w, h, hw, hh, bw, bh, curB, blk, rad; float t; } pc;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.hw || p.y >= pc.hh) return;
+    vec2 uv = (vec2(p) + 0.5) / vec2(pc.hw, pc.hh);
+    vec3 c = (pc.mode == 2 ? texture(prevTex, uv) : texture(curTex, uv)).rgb;  // (mode 2: the previous frame); the linear sampler averages the 2x2 block
+    uint l = uint(clamp(dot(c, vec3(0.299, 0.587, 0.114)) * 255.0 + 0.5, 0.0, 255.0));
+    if (pc.curB == 0) a[p.y * pc.hw + p.x] = l;
+    else b[p.y * pc.hw + p.x] = l;
+}

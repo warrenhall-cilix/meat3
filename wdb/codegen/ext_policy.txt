@@ -1,0 +1,36 @@
+# WDB extension policy: <extension name or glob> <ALLOW|HIDE|LAYER_INTERNAL>
+#
+# Hand-maintained. Read by codegen/gen.py and baked into src/generated/ext_table.cpp;
+# regenerate after editing. Anything not listed is UNKNOWN (Stage 0 logs it only).
+# An exact name overrides a glob; among globs, the later line wins.
+#
+# HIDE: not advertised to the application when running AFR (cannot be made to work across
+# two devices, or the layer cannot see through it). Stage 0 recon only hides what is listed
+# in WDB_HIDE at runtime.
+
+# Descriptor / memory model the layer cannot track
+VK_EXT_descriptor_buffer          HIDE
+VK_EXT_descriptor_heap            HIDE
+VK_VALVE_descriptor_set_host_mapping HIDE
+
+# Ray tracing
+VK_KHR_acceleration_structure     HIDE
+VK_KHR_ray_tracing_pipeline       HIDE
+VK_KHR_ray_query                  HIDE
+VK_KHR_ray_tracing_maintenance1   HIDE
+VK_KHR_ray_tracing_position_fetch HIDE
+VK_NV_ray_tracing*                HIDE
+VK_EXT_opacity_micromap           HIDE
+
+# Device-generated commands
+VK_EXT_device_generated_commands  HIDE
+VK_NV_device_generated_commands*  HIDE
+
+# Present timing / ids / waits (the layer owns presentation under AFR)
+VK_KHR_present_id                 HIDE
+VK_KHR_present_id2                HIDE
+VK_KHR_present_wait               HIDE
+VK_KHR_present_wait2              HIDE
+VK_AMD_anti_lag                   HIDE
+VK_EXT_swapchain_maintenance1     HIDE
+VK_KHR_swapchain_maintenance1     HIDE

@@ -1,0 +1,1 @@
+{"driver": "igc", "version": "6.99.1-fake", "firmware": "1082:8770", "bus": "0000:06:00.0", "features_on": ["rx-checksumming", "scatter-gather", "tx-tcp-segmentation", "rx-gro"], "features_total": 56}

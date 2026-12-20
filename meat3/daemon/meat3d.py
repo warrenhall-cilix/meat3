@@ -23,11 +23,17 @@ import sys
 import threading
 import time
 import traceback
+from typing import Optional
 
 from .. import backends as backends_pkg
 from ..core import config, fmt
 from ..core.updater import Updater
 from ..core import experimental
+from ..core import baconator as bcn
+from ..core import clockhold
+from .. import hwinfo
+from ..hwinfo import readers as hwreaders
+from ..backends.baconator import BaconatorBackend
 from ..osd.mangohud import parse_hotkey
 from ..core.model import Backend
 
@@ -38,25 +44,71 @@ OSD_TXT = os.path.join(RUN_DIR, "osd.txt")
 # /tmp, so MangoHud reads this copy. The directory is root-owned so no user can plant a symlink.
 OSD_TMP_DIR = "/tmp/meat3"
 OSD_TXT_GAME = os.path.join(OSD_TMP_DIR, "osd.txt")
+# Wendy's Double Baconator's layer settings, for games started with WDB_CONFIG pointing here (same container
+# reasoning as the OSD copy)
+BACONATOR_CONF = os.path.join(OSD_TMP_DIR, "wdb.conf")
+SYS_ROOT = "/sys"
+CLOCK_STATE = clockhold.STATE_FILE      # what the clock hold changed, for a restore after a crash (core/clockhold.py)
+
+
+def _tmp_dir_unsafe(path: str = OSD_TMP_DIR) -> Optional[str]:
+    """Why the directory at path is not one only root can write, or None when it is (or is missing)."""
+    import stat as _st
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return str(e)
+    if not _st.S_ISDIR(st.st_mode):
+        return "not a directory"
+    if st.st_uid != os.geteuid():
+        return f"owned by uid {st.st_uid}"
+    if st.st_mode & 0o022:
+        return f"writable by others (mode {st.st_mode & 0o7777:o})"
+    return None
 
 
 def _safe_tmp_dir(path: str = OSD_TMP_DIR) -> bool:
-    """Create /tmp/meat3 as root 0755, or accept it only if it's already root-owned and not writable by others."""
+    """Create /tmp/meat3 as root 0755, or accept it only if it's already root-owned and not writable by others.
+
+    Games read wdb.conf and osd.txt from here, so a directory some user made first (after boot, or after /tmp
+    was cleaned) would give them every other user's game settings. Root may rename anything in sticky /tmp:
+    such a directory is moved aside, kept for inspection, and a fresh one made."""
+    why = _tmp_dir_unsafe(path)
+    if why is not None:
+        aside = f"{path}.unsafe-{int(time.time())}-{os.urandom(4).hex()}"      # never an existing name
+        try:
+            os.rename(path, aside)
+            print(f"meat3d: {path} was {why}; moved it to {aside} and made a new one")
+        except OSError as e:
+            print(f"meat3d: {path} is {why} and could not be moved aside ({e}); not writing the in-game files")
+            return False
     try:
         os.mkdir(path, 0o755)
     except FileExistsError:
         pass
     except OSError:
         return False
+    why = _tmp_dir_unsafe(path)
+    if why is not None or not os.path.isdir(path):
+        print(f"meat3d: {path} isn't a root-owned private directory ({why}); not writing the in-game files")
+        return False
+    return True
+
+
+def _wdb_conf_intact(path: str) -> bool:
+    """wdb.conf is still the file meat3d wrote: in a safe directory, a regular file owned by root."""
+    import stat as _st
+    if _tmp_dir_unsafe(os.path.dirname(path)) is not None:
+        return False
     try:
         st = os.lstat(path)
     except OSError:
         return False
-    import stat as _st
-    if not _st.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o022:
-        print(f"meat3d: {path} isn't a root-owned private directory; not writing the in-game OSD copy")
-        return False
-    return True
+    return _st.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and not st.st_mode & 0o022
+
+
 WRITE_GROUP = "meat3"
 
 
@@ -88,7 +140,12 @@ def discover_backends() -> list[Backend]:
 
 def load_modules():
     for mod in ("msr", "amd_uncore", "ryzen_smu", "i2c-dev"):
-        subprocess.run(["modprobe", "-q", mod], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            subprocess.run(["modprobe", "-q", mod], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            # no modprobe (a container, a minimal system): the backends that need a module find it missing
+            print(f"meat3d: could not run modprobe ({e}); not loading kernel modules")
+            return
 
 
 # ----------------------------------------------------------------------------- state
@@ -104,6 +161,22 @@ class State:
         self.poll_ms = 0.0
         cfg = config.get()
         self.osd = dict(cfg["osd"])
+        self.wdb_lock = threading.Lock()
+        self.wdb_written = False          # write_wdb_conf succeeded once: re-create the file if it vanishes
+        self.clocks = clockhold.ClockHold(SYS_ROOT, CLOCK_STATE)
+        for b in self.backends:      # a clock pin change and the hold never interleave; no pin change while held
+            if getattr(b, "kind", "") == "gpu" and isinstance(getattr(b, "slot", None), str) and hasattr(b, "clock_pin"):
+                b.pin_guard = (lambda s=str(b.slot).lower(): self.clocks.pin_change(s))
+
+    def reconcile_clocks(self) -> None:
+        """The clock hold follows the switch, the option and the pair (after a change and every few polls)."""
+        try:
+            pinned = frozenset(str(b.slot).lower() for b in self.backends
+                               if getattr(b, "kind", "") == "gpu" and isinstance(getattr(b, "slot", None), str)
+                               and getattr(b, "clock_pin", 0))
+            self.clocks.reconcile(config.get().get("baconator"), gpu_inventory(self.backends), pinned)
+        except Exception as e:
+            print(f"meat3d: clock hold failed: {e}")
 
     def poll(self):
         t0 = time.time()
@@ -133,7 +206,13 @@ class State:
             self.eval_guards()
         except Exception as e:
             print(f"meat3d: guard evaluation failed: {e}")
+        if getattr(self, "_tmp_ok", None) and _tmp_dir_unsafe() is not None:
+            self._tmp_ok = None          # someone else's /tmp/meat3 since the last poll: re-check (and reclaim) it
         self.write_osd()
+        if self.wdb_written and not _wdb_conf_intact(BACONATOR_CONF):
+            # /tmp cleaned up under us (systemd-tmpfiles ageing), or a user re-made /tmp/meat3 in the meantime
+            self._tmp_ok = None
+            self.write_wdb_conf()
 
     def eval_guards(self):
         """Safety rules from config['guards']; trips apply a control (e.g. drop the power limit)."""
@@ -262,6 +341,53 @@ class State:
                 if path == OSD_TXT_GAME:
                     self._tmp_ok = None          # /tmp cleaned up under us: re-check next poll
 
+    @staticmethod
+    def _write_dep_profiles(files: dict, conf_dir: str) -> None:
+        """The games' dependency profiles (WDB_AFR_PROFILE paths in wdb.conf): each written the way wdb.conf is,
+        before wdb.conf names it; files of profiles no longer in use are removed."""
+        for path, text in files.items():
+            if os.path.exists(path):
+                continue                              # the name is a hash of the text: already this content
+            tmp = path + ".tmp"
+            with open(tmp, "w") as f:
+                f.write(text)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, path)
+        try:
+            for name in os.listdir(conf_dir):
+                full = os.path.join(conf_dir, name)
+                if name.startswith("wdb-dep-") and name.endswith(".txt") and full not in files:
+                    try:
+                        os.unlink(full)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    def write_wdb_conf(self) -> bool:
+        """Render the baconator settings to BACONATOR_CONF: temp file, 0644, atomic rename, in a directory only
+        root can write (the checks of write_osd), so no user can plant a symlink or edit what games read."""
+        try:
+            # the raw section: render_conf normalises the settings and the profiles itself (normalise alone drops them)
+            section = config.get().get("baconator") or {}
+            path = BACONATOR_CONF
+            conf_dir = os.path.dirname(path)
+            text = bcn.render_conf(section, conf_dir)
+            with self.wdb_lock:
+                if not _safe_tmp_dir(conf_dir):
+                    return False
+                self._write_dep_profiles(bcn.dep_profile_files(section, conf_dir), conf_dir)
+                tmp = path + ".tmp"
+                with open(tmp, "w") as f:
+                    f.write(text)
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, path)
+                self.wdb_written = True
+            return True
+        except OSError as e:
+            print(f"meat3d: could not write {BACONATOR_CONF}: {e}")
+            return False
+
     def save_osd(self):
         cfg = config.get()
         cfg["osd"] = dict(self.osd)
@@ -312,6 +438,58 @@ def peer_can_write(sock) -> bool:
 
 
 UPDATE_EVERY = 6 * 3600       # re-check GitHub at most this often when a client asks for status
+_gpu_cache: dict = {"t": -1e9, "gpus": []}
+
+
+def gpu_inventory(backends: list, sys_root: Optional[str] = None, max_age: float = 10.0) -> list:
+    """Every display device for Wendy's Double Baconator: the GPU backends' cards (their names, the AMD
+    backend's APU flag) over the sysfs list, which also brings in cards no backend drives. Cached briefly:
+    clients ask every 2 s and cards do not come and go that often."""
+    now = time.monotonic()
+    if sys_root is None and now - _gpu_cache["t"] < max_age:
+        return [dict(g) for g in _gpu_cache["gpus"]]
+    gpus = {g["pci"]: g for g in bcn.sysfs_gpus(sys_root or SYS_ROOT)}
+    for b in backends:
+        if getattr(b, "kind", "") != "gpu":
+            continue
+        try:
+            amd = isinstance(getattr(b, "slot", None), str)
+            pci = (b.slot if amd else getattr(b, "pci", None))
+            if not isinstance(pci, str) or not pci:
+                continue
+            pci = pci.lower()
+            g = gpus.setdefault(pci, {"pci": pci, "name": "", "vendor": "", "device": "", "driver": "",
+                                      "boot_vga": False, "integrated": False, "connectors": 0})
+            if amd:
+                g["name"] = f"AMD {getattr(b, 'model', '') or 'GPU'}"
+                g["vendor"] = g["vendor"] or bcn.AMD_VENDOR
+                if isinstance(getattr(b, "device_id", None), int) and b.device_id:
+                    g["device"] = f"0x{b.device_id:04x}"
+                g["driver"] = g["driver"] or "amdgpu"
+                g["integrated"] = bool(getattr(b, "is_apu", False)) or g["integrated"]
+            else:
+                g["name"] = str(getattr(b, "gpu_name", "") or b.name)
+                g["vendor"] = g["vendor"] or "0x10de"
+                g["driver"] = g["driver"] or "nvidia"
+        except Exception as e:
+            print(f"meat3d: GPU inventory: {getattr(b, 'name', '?')}: {e}")
+    try:
+        from ..backends.amdgpu import DEVICE_NAMES
+    except Exception:
+        DEVICE_NAMES = {}
+    for g in gpus.values():
+        if g["name"].startswith("PCI display device") and g["vendor"] == bcn.AMD_VENDOR:
+            try:
+                g["name"] = "AMD " + DEVICE_NAMES[int(g["device"], 16)]
+            except (KeyError, ValueError):
+                pass
+    out = sorted(gpus.values(), key=lambda g: g["pci"])
+    if sys_root is None:
+        _gpu_cache.update(t=now, gpus=[dict(g) for g in out])
+    return out
+
+
+HWINFO = hwinfo.Cache(hwreaders.live_ctx)       # the System page's data, read on demand and kept (see PROTOCOL.md)
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -330,6 +508,15 @@ class Handler(socketserver.StreamRequestHandler):
                 resp = {"ok": False, "msg": f"error: {e}"}
             self.wfile.write((json.dumps(resp, default=float) + "\n").encode())
             self.wfile.flush()
+
+    def baconator_body(self, can_write: bool) -> dict:
+        st, cfg = self.state, config.get()
+        b = next((x for x in st.backends if isinstance(x, BaconatorBackend)), None)
+        games = b.games_snapshot() if b is not None else []
+        accepted = bool((cfg.get("experimental") or {}).get("accepted", False))
+        on_t = getattr(st, "switch_on_t", None)
+        return bcn.body(cfg.get("baconator"), accepted, can_write, bcn.layer_info(), gpu_inventory(st.backends),
+                        games, BACONATOR_CONF, None if on_t is None else time.monotonic() - on_t, st.clocks.status())
 
     def dispatch(self, req: dict, can_write: bool) -> dict:
         st, cmd = self.state, req.get("cmd")
@@ -368,6 +555,16 @@ class Handler(socketserver.StreamRequestHandler):
                 fw = {"devices": [], "hook": False, "error": str(e)}
             return {"ok": True, **experimental.effective(), "smufw": fw, "smufw_run": self.smufw.status(),
                     "can_write": can_write}
+        if cmd == "hwinfo_get":
+            sid = req.get("section")
+            if not isinstance(sid, str) or sid not in hwinfo.SECTION_IDS:
+                return {"ok": False, "msg": "unknown section"}
+            return {"ok": True, "section": sid, "t": time.time(), "root": os.geteuid() == 0,
+                    "tree": HWINFO.get(sid, req.get("refresh") is True)}
+        if cmd == "baconator_get":
+            return self.baconator_body(can_write)
+        if cmd == "baconator_profile_list":
+            return {"ok": True, "profiles": bcn.normalise_profiles(config.get().get("baconator"))}
         if not can_write:
             return {"ok": False, "msg": f"permission denied (join group '{WRITE_GROUP}')"}
         if cmd == "experimental_set":
@@ -386,6 +583,68 @@ class Handler(socketserver.StreamRequestHandler):
             ok, msg = self.smufw.start(str(req.get("action", "")))
             print(f"meat3d: smufw_run {req.get('action')} -> {ok} {msg}")
             return {"ok": ok, "msg": msg}
+        if cmd == "baconator_set":
+            if not (config.get().get("experimental") or {}).get("accepted"):
+                return {"ok": False, "msg": "accept the experimental-features notice first"}
+            try:
+                patch = bcn.validate(req.get("settings"), gpu_inventory(st.backends))
+                if patch:
+                    config.update_user({"baconator": patch})
+            except (ValueError, OSError) as e:
+                return {"ok": False, "msg": str(e)}
+            st.reload_config()
+            wrote = st.write_wdb_conf()
+            st.reconcile_clocks()
+            print(f"meat3d: baconator_set {patch} (uid {getattr(self, 'uid', -1)}) -> "
+                  f"{BACONATOR_CONF}{'' if wrote else ' NOT written'}")
+            resp = self.baconator_body(can_write)
+            resp["msg"] = (f"saved; {BACONATOR_CONF} updated: games started from now on use it" if wrote else
+                           f"saved, but {BACONATOR_CONF} could not be written (see the daemon's log)")
+            return resp
+        if cmd == "baconator_switch":
+            # the master switch: Off is always allowed (the way out); On needs the notice, as every other change
+            on = req.get("on")
+            if not isinstance(on, bool):
+                return {"ok": False, "msg": "on: expected true or false"}
+            if on and not (config.get().get("experimental") or {}).get("accepted"):
+                return {"ok": False, "msg": "accept the experimental-features notice first"}
+            try:
+                config.update_user({"baconator": {bcn.SWITCH_KEY: on}})
+            except OSError as e:
+                return {"ok": False, "msg": str(e)}
+            st.reload_config()
+            if on:
+                st.switch_on_t = time.monotonic()
+            wrote = st.write_wdb_conf()
+            st.reconcile_clocks()
+            print(f"meat3d: baconator_switch {'on' if on else 'off'} (uid {getattr(self, 'uid', -1)}) -> "
+                  f"{BACONATOR_CONF}{'' if wrote else ' NOT written'}")
+            resp = self.baconator_body(can_write)
+            if not wrote:
+                resp["msg"] = f"switched, but {BACONATOR_CONF} could not be written (see the daemon's log)"
+            elif on:
+                resp["msg"] = ("On: games started from now on use both GPUs; a game started while it was Off needs "
+                               "a restart")
+            else:
+                resp["msg"] = "Off: running games drop to one GPU within about a second; new games start without it"
+            return resp
+        if cmd in ("baconator_profile_set", "baconator_profile_del"):
+            if not (config.get().get("experimental") or {}).get("accepted"):
+                return {"ok": False, "msg": "accept the experimental-features notice first"}
+            try:
+                key, prof = bcn.profile_command(req, bcn.normalise_profiles(config.get().get("baconator")))
+                config.update_user(bcn.profile_patch(key, prof))
+            except (ValueError, OSError) as e:
+                return {"ok": False, "msg": str(e)}
+            st.reload_config()
+            wrote = st.write_wdb_conf()
+            print(f"meat3d: {cmd} {key} {prof} (uid {getattr(self, 'uid', -1)}) -> "
+                  f"{BACONATOR_CONF}{'' if wrote else ' NOT written'}")
+            resp = self.baconator_body(can_write)
+            resp["msg"] = (f"profile {key} {'saved' if prof is not None else 'removed'}; {BACONATOR_CONF} updated: "
+                           "games started from now on use it" if wrote else
+                           f"profile saved, but {BACONATOR_CONF} could not be written (see the daemon's log)")
+            return resp
         if cmd == "update_check":
             self.updater.check()
             return {"ok": True}
@@ -562,6 +821,14 @@ def main():
     args = ap.parse_args()
 
     cfg = config.load()
+    try:
+        mig = bcn.migrate_switch(config.user_settings().get("baconator"))
+        if mig is not None:
+            cfg = config.update_user({"baconator": mig})
+            print(f"meat3d: baconator.enabled of an older install moved to baconator.{bcn.ADMIN_SCAN_KEY}="
+                  f"{mig[bcn.ADMIN_SCAN_KEY]}; the master switch is Off")
+    except (OSError, ValueError) as e:
+        print(f"meat3d: could not migrate baconator.enabled: {e}")
     if cfg.get("amd_smu_controls", True):
         os.environ.setdefault("MEAT3_EXPERIMENTAL_SMU", "1")   # gate read by backends/amd_smu.py
     if os.geteuid() == 0:
@@ -569,6 +836,11 @@ def main():
     backends = discover_backends()
     state = State(backends)
     state.refresh_controls()
+    problems: list = []
+    bcn.normalise(cfg.get("baconator"), problems)
+    bcn.normalise_profiles(cfg.get("baconator"), problems)
+    for msg in problems:
+        print(f"meat3d: {msg}")
 
     if args.once:
         state.poll(); time.sleep(1.0); state.poll()
@@ -590,17 +862,24 @@ def main():
         os.chmod(args.socket, 0o660)
     except (KeyError, PermissionError):
         os.chmod(args.socket, 0o666)   # dev mode: anyone may read; writes still checked per peer
+    state.clocks.recover()                      # cards a crash or kill left held: put back first
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    state.write_wdb_conf()
     if not args.no_hotkey:
         threading.Thread(target=hotkey_thread, args=(state,), daemon=True).start()
     print(f"meat3d {VERSION} ({installed_version()}): {len(backends)} backends, socket {args.socket}")
     applied = apply_on_start(state)
     if applied:
         state.refresh_controls()
+    state.reconcile_clocks()                    # after apply_on_start: its perf_level / clock pin come first
 
     def on_term(*_):
         if applied:
             _clear_marker()          # clean stop: the boot-apply values did not crash this boot
+        try:
+            state.clocks.release_all()
+        except Exception as e:
+            print(f"meat3d: clock hold: restore at stop failed: {e}")
         for b in backends:
             try:
                 b.close()
@@ -617,6 +896,7 @@ def main():
         n += 1
         if n % 5 == 0:
             state.refresh_controls()
+            state.reconcile_clocks()
         time.sleep(max(0.05, interval - (time.time() - t0)))
 
 

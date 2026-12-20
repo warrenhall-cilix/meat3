@@ -1,0 +1,161 @@
+# Continuous integration: every push and every pull request. Five independent jobs on GitHub's ubuntu x86_64
+# runners; none needs another. Release builds are release.yml's business (tags only). How to run each job's commands
+# locally: docs/development.md, "Continuous integration".
+name: ci
+on:
+  push:
+    branches: ['**']
+  pull_request:
+permissions:
+  contents: read
+defaults:
+  run:
+    # Explicit bash gives -eo pipefail, so a failing command at the head of a pipeline fails the step.
+    shell: bash
+concurrency:
+  # A newer push to the same branch or pull request supersedes the run in progress (never on master).
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+env:
+  # Every action below is pinned by commit; the trailing comment names the release.
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  python:
+    name: meat3 tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two newest supported: docs/install.md says 3.10 or newer, docs/development.md has 3.14 tested.
+        python: ['3.13', '3.14']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: unit tests (standard library only; the GUI smoke test is not run in CI)
+        run: python3 -B -m unittest discover -s tests 2>&1 | tee "$RUNNER_TEMP/unittest.log"
+      - name: summary
+        if: always()
+        run: grep -E '^(Ran|OK|FAILED|ERROR)' "$RUNNER_TEMP/unittest.log" >> "$GITHUB_STEP_SUMMARY" || true
+
+  layer:
+    name: layer build, unit tests, generator check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends build-essential cmake ninja-build python3
+      - name: generated code is current
+        run: python3 wdb/codegen/gen.py --check
+      - name: configure
+        working-directory: wdb
+        run: cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: build (the shared library too, as this is Linux)
+        working-directory: wdb
+        run: cmake --build build-ci -- -j4
+      - name: ctest
+        working-directory: wdb
+        run: ctest --test-dir build-ci --output-on-failure
+
+  lavapipe:
+    name: lavapipe bench (${{ matrix.bench }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - bench: mirror
+            logs: lavapipe-logs
+          - bench: afr
+            logs: lavapipe-logs-afr
+    env:
+      # Both scripts default to linux/arm64 (they were written on an arm64 Mac); the runner is x86_64.
+      WDB_LAVAPIPE_PLATFORM: linux/amd64
+      # Well below the job timeout (150 min) so the script's own FAIL and the log upload happen before GitHub cancels.
+      WDB_LAVAPIPE_TIMEOUT: '3600'
+      WDB_LAVAPIPE_BUILD: build-lavapipe
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: image cache key (a hash of the Dockerfile text the script builds, so edits to the bench itself do not invalidate it)
+        id: key
+        run: |
+          # Both scripts' Dockerfile blocks, plus the ISO week so the moving debian:trixie base (Mesa) refreshes weekly.
+          h=$(for f in mirror afr; do sed -n '/^dockerfile="FROM/,/^"$/p' wdb/scripts/test-$f-lavapipe.sh; done | sha256sum | cut -c1-16)
+          test -n "$h"
+          echo "key=lavapipe-image-v2-amd64-$(date -u +%G-W%V)-$h" >> "$GITHUB_OUTPUT"
+      - name: restore the docker image
+        id: cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/docker-image-cache
+          key: ${{ steps.key.outputs.key }}
+      - name: load the cached image
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: gunzip -c ~/docker-image-cache/lavapipe.tar.gz | docker load || echo '::warning::cached image failed to load; the bench will rebuild it'
+      - name: bench
+        run: wdb/scripts/test-${{ matrix.bench }}-lavapipe.sh
+      - name: save the docker image
+        id: save
+        # The script builds the image on a miss; the mirror and AFR scripts tag the same image, so one leg saves it.
+        if: (success() || failure()) && matrix.bench == 'mirror' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/docker-image-cache
+          mapfile -t imgs < <(docker image ls --format '{{.Repository}}:{{.Tag}}' wdb-mirror-lavapipe)
+          if [ "${#imgs[@]}" -gt 0 ]; then docker save "${imgs[@]}" | gzip -1 > ~/docker-image-cache/lavapipe.tar.gz && echo saved=1 >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        if: (success() || failure()) && matrix.bench == 'mirror' && steps.cache.outputs.cache-hit != 'true' && steps.save.outputs.saved == '1'
+        with:
+          path: ~/docker-image-cache
+          key: ${{ steps.key.outputs.key }}
+      - name: logs
+        if: failure() || cancelled()
+        run: sudo chown -R "$(id -u):$(id -g)" wdb/${{ env.WDB_LAVAPIPE_BUILD }}/${{ matrix.logs }} 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() || cancelled()
+        with:
+          name: lavapipe-logs-${{ matrix.bench }}
+          path: wdb/${{ env.WDB_LAVAPIPE_BUILD }}/${{ matrix.logs }}
+          if-no-files-found: error
+          retention-days: 14
+
+  sniper:
+    name: release layer in the Steam Runtime sniper container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: build, ABI check and kit (build-sniper.sh runs check-abi.sh on the layer and the tools inside)
+        run: WDB_VERSION="ci-${GITHUB_SHA::7}" wdb/scripts/build-sniper.sh
+      - name: ABI check of the shipped library, from the host
+        run: wdb/scripts/check-abi.sh wdb/build-sniper/libVkLayer_wdb_afr.so
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wdb-kit-x86_64
+          path: |
+            wdb/dist/*.tar.gz
+            wdb/build-sniper/libVkLayer_wdb_afr.so
+          if-no-files-found: error
+          retention-days: 14
+
+  shell:
+    name: shell lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: bash -n
+        run: |
+          rc=0
+          for f in packaging/*.sh wdb/scripts/*.sh; do bash -n "$f" || { echo "::error file=$f::syntax error"; rc=1; }; done
+          exit $rc
+      - name: shellcheck (errors; the warnings are listed below but do not fail yet)
+        # SC1087 at test-mirror-lavapipe.sh:660 is a false positive: "$mode[$dirty..." is a literal bracket after a scalar.
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends shellcheck
+          shellcheck --version | sed -n 2p
+          shellcheck -S warning -f gcc packaging/*.sh wdb/scripts/*.sh | tee shellcheck-warnings.txt || true
+          shellcheck -S error -e SC1087 packaging/*.sh wdb/scripts/*.sh

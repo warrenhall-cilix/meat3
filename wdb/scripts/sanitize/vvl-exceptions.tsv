@@ -1,0 +1,11 @@
+# The one list of Khronos validation layer messages the benches allow: scripts/test-sanitize-lavapipe.sh step 3 and
+# scripts/test-afr-lavapipe.sh step 17 both judge every message with scripts/sanitize/vvl_check.py against this list.
+# A message is allowed only when its ID is listed AND every condition holds for that message in that run (the conditions
+# are defined in vvl_check.py; they need the run's VK_LAYER_WDB_sync_trace trace and layer log). Everything else fails
+# (afr bench) or goes to the oracle comparison, where a message only the normal chain reports fails (sanitizer bench).
+# Both entries are false positives of the validation layer 1.4.309 (the bench image's), proven in the evidence section;
+# re-check them when the image's vulkan-validationlayers changes (upstream fixed the second in 086adf1d, 2025-09-12).
+# Columns (tab-separated): id, message ID, conditions (comma-separated, all must hold), evidence.
+VX1	UNASSIGNED-VkPresentInfoKHR-pImageIndices-MissingAcquireWait	deferred_present,acquire_waited,chain_clean	docs/stage2b/background/sanitizer-findings.md section 7.3
+VX2	SYNC-HAZARD-WRITE-AFTER-PRESENT	deferred_present,use_after_acquire	docs/stage2b/background/sanitizer-findings.md section 7.2
+VX3	SYNC-HAZARD-PRESENT-AFTER-WRITE	deferred_present,overlap_gpu,chain_clean,write_before_present	docs/stage2b/background/sanitizer-findings.md section 7.4

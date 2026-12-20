@@ -1,0 +1,14 @@
+WDB_MODE=mirror
+WDB_HUD=log
+[process Darktide.exe, vkcube]
+WDB_MODE=afr # per game
+WDB_LOG=/tmp/x
+[bogus]
+WDB_MODE=recon
+[process other.exe]
+WDB_HUD=full
+[all]
+WDB_AFR_PATTERN=aab
+ÿWDB_AFR_EXEC=both
+ÿ/x/wine64-preloader
+Z:\games\DARKTIDE.EXE

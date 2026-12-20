@@ -7,6 +7,9 @@
   [development.md](development.md#pyside6-on-python-310311)).
 - **Daemon:** python-evdev and psutil. Add nvidia-ml-py if you have an NVIDIA card.
 - **Optional:** lm_sensors, i2c-tools, smartmontools and MangoHud.
+- **For Wendy's Double Baconator (only with two AMD GPUs):** docker or podman to build the Vulkan layer. Without
+  either, the installer downloads the prebuilt layer of a tagged release or builds it with cmake and a C++20 compiler
+  (see [below](#wendys-double-baconator-vulkan-layer)).
 
 The installer installs these with pacman, apt or dnf.
 
@@ -23,7 +26,7 @@ cd meat3
 It does the following:
 - **Program files:** copies meat³ to `/opt/meat3` and creates the commands in `/usr/local/bin`:
   `meat3`, `meat3d`, `meat3-tui`, `meat3-web`, `meat3-cotune`, `meat3-gputune`,
-  `meat3-skutable` and `meat3-bin`.
+  `meat3-skutable`, `meat3-bin` and `meat3-baconator`.
 - **Daemon:** installs and starts `meat3d.service`.
 - **Group:** creates the `meat3` group and adds you to it. Log out and back in once for this to
   take effect.
@@ -35,6 +38,8 @@ It does the following:
   (see [rdna4.md](rdna4.md)).
 - **Web token:** creates a login token for the web UI. The web UI itself stays off unless you ask
   for it.
+- **Vulkan layer:** with two or more discrete AMD GPUs (or when it is already installed), builds and installs the
+  Wendy's Double Baconator layer.
 
 ### Arch package and the meat³ repository
 
@@ -64,11 +69,37 @@ The package is not signed yet, hence `SigLevel = Optional TrustAll`; a signing k
 | `--desktop` | Undo `--headless` |
 | `--kmod` | Build `meat3_smu` even without an RDNA4 GPU present |
 | `--no-kmod` | Don't build or rebuild `meat3_smu` |
+| `--baconator` | Build and install the Wendy's Double Baconator Vulkan layer, even without two AMD GPUs, and rebuild it |
+| `--no-baconator` | Don't install or update the layer. An installed layer is left as it is |
 | `--no-deps` | Don't install distro packages |
 | `--uninstall` | Remove meat³. Keeps `/etc/meat3/config.json` |
 
 **Servers and Proxmox hosts:** run `./packaging/install.sh --headless --web`. Running it as root
 is fine. On Debian and Proxmox, run `apt install git` first.
+
+### Wendy's Double Baconator Vulkan layer
+
+The layer (`libVkLayer_wdb_afr.so`) is installed system-wide, in `/usr/local/lib/meat3/wdb`, with its manifest in
+`/etc/vulkan/implicit_layer.d`. It does nothing until a game starts with `WDB_ENABLE=1`. The installer picks the first
+of these that works:
+
+1. **Container build** with docker or podman, in the Steam Runtime *sniper* SDK image (about 1 GB, downloaded once).
+   Games started by Steam run in a runtime with an old glibc (2.31), and a library built against your newer glibc does
+   not load there. The sniper image is the same environment, so this is the build to use for Steam games, and it is
+   the one the releases ship. With docker you need to be in the `docker` group or the installer asks for `sudo`;
+   rootless podman works as it is.
+2. **The release's prebuilt kit**, when the checkout is exactly at a release tag (`vX.Y.Z`) and there is no docker or
+   podman. It is downloaded from the GitHub release and its SHA-256 sum is checked.
+3. **Native build** with cmake and a C++20 compiler, which the installer installs through your package manager unless
+   you pass `--no-deps`. It prints a warning: this library is linked against your glibc and may not load inside
+   Steam's container, though native Vulkan programs work.
+
+If none of them works the rest of meat³ is installed normally and the installer says that the layer is missing. Updates
+rebuild the layer only when the `wdb/` directory changed. Uninstalling removes the library and the manifest. Everything
+else about the feature is in [baconator.md](baconator.md).
+
+The Arch package carries the layer, built in the sniper container, at `/usr/lib/meat3/wdb` with the manifest in
+`/usr/share/vulkan/implicit_layer.d`.
 
 ## Optional extras
 
@@ -116,6 +147,7 @@ This removes:
 - `/opt/meat3`;
 - the commands;
 - the desktop entry;
+- the Wendy's Double Baconator layer and its manifest;
 - the `meat3_smu` DKMS module.
 
 It keeps:

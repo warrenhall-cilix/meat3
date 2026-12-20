@@ -1,0 +1,94 @@
+#version 450
+// Ruling 58 (docs/AFR.md section 21): the packed transfer's encoder. One workgroup per block of 64 texels of the raw stream
+// (binding 0, the producer's device-local copy of the image in the raw transport's layout), written into the slot (binding 1,
+// the shared host memory). Layout and reference: src/layer/mirror/xfer_pack_logic.h (encode). Only the plane words of a block
+// are written, so only they cross the bus.
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) buffer Raw { uint raw[]; };
+layout(std430, set = 0, binding = 1) buffer Slot { uint slot[]; };
+layout(push_constant) uniform P {
+    uint ntex, nblocks, esize, nch, fixed_, fill, data_word, hdr_words, counter_word, gx, mode, pad;
+} pc;
+
+shared uint s_lo[4];
+shared uint s_hi[4];
+shared uint s_words[128];
+
+uint elem(uint t, uint c) {
+    if (pc.esize == 8u) return (raw[t] >> (8u * c)) & 0xFFu;
+    return (raw[2u * t + (c >> 1)] >> (16u * (c & 1u))) & 0xFFFFu;
+}
+uint width_of(uint r) { return r == 0u ? 0u : uint(findMSB(r)) + 1u; }
+
+void main() {
+    const uint blk = gl_WorkGroupID.y * pc.gx + gl_WorkGroupID.x;
+    if (blk >= pc.nblocks) return;  // the whole workgroup
+    const uint i = gl_LocalInvocationID.x;
+    const uint t = blk * 64u + i;
+    const bool valid = t < pc.ntex;
+    if (i < 4u) {
+        s_lo[i] = 0xFFFFFFFFu;
+        s_hi[i] = 0u;
+    }
+    s_words[i] = 0u;
+    s_words[i + 64u] = 0u;
+    barrier();
+    uint v[4];
+    for (uint c = 0u; c < 4u; ++c) v[c] = (valid && c < pc.nch) ? elem(t, c) : 0u;
+    if (valid && pc.fixed_ == 0u)
+        for (uint c = 0u; c < pc.nch; ++c) {
+            atomicMin(s_lo[c], v[c]);
+            atomicMax(s_hi[c], v[c]);
+        }
+    barrier();
+    uint base[4], w[4];
+    uint nw = 0u;
+    for (uint c = 0u; c < 4u; ++c) {
+        base[c] = 0u;
+        w[c] = 0u;
+        if (c < pc.nch) {
+            if (pc.fixed_ != 0u) {
+                w[c] = pc.esize;
+            } else {
+                base[c] = s_lo[c];
+                w[c] = width_of(s_hi[c] - s_lo[c]);
+            }
+        }
+        nw += 2u * w[c];
+    }
+    uint off = 0u;
+    for (uint c = 0u; c < 4u; ++c) {
+        if (valid && w[c] > 0u) {
+            const uint val = v[c] - base[c];
+            const uint bit = i * w[c];
+            const uint wi = off + (bit >> 5);
+            const uint sh = bit & 31u;
+            atomicOr(s_words[wi], val << sh);
+            if (sh + w[c] > 32u) atomicOr(s_words[wi + 1u], val >> (32u - sh));
+        }
+        off += 2u * w[c];
+    }
+    barrier();
+    const uint dst = pc.data_word + blk * (8u * pc.esize);  // a block region: 64 texels of esize / 2 bytes
+    for (uint j = i; j < nw; j += 64u) slot[dst + j] = s_words[j];
+    if (i == 0u) {
+        if (pc.fixed_ == 0u) {
+            const uint h = 16u + blk * pc.hdr_words;
+            if (pc.esize == 8u) {
+                slot[h] = base[0] | (base[1] << 8) | (base[2] << 16) | (base[3] << 24);
+                slot[h + 1u] = w[0] | (w[1] << 4) | (w[2] << 8) | (w[3] << 12);
+            } else {
+                slot[h] = base[0] | (base[1] << 16);
+                slot[h + 1u] = base[2] | (base[3] << 16);
+                slot[h + 2u] = w[0] | (w[1] << 5) | (w[2] << 10) | (w[3] << 15);
+                slot[h + 3u] = 0u;
+            }
+        }
+        atomicAdd(raw[pc.counter_word], nw * 4u);
+        if (blk == 0u) {
+            slot[0] = 0x50424457u;
+            slot[1] = pc.mode;
+            slot[3] = 0u;
+        }
+    }
+}

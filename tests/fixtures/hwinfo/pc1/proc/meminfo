@@ -1,0 +1,8 @@
+MemTotal:       65536000 kB
+MemAvailable:   50000000 kB
+SwapTotal:      8388604 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+Hugepagesize:       2048 kB
+AnonHugePages:    204800 kB

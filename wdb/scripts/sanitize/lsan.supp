@@ -1,0 +1,25 @@
+# LeakSanitizer suppressions for scripts/test-sanitize-lavapipe.sh (LSAN_OPTIONS=suppressions=<this file>).
+#
+# Rule for this file: an entry may only name an allocation that the layer cannot own. LeakSanitizer matches a pattern
+# against EVERY frame of the allocation stack, and every Vulkan call of the application passes through the layer, so a
+# pattern naming the layer, the loader as a whole or lavapipe as a whole would also hide a Vulkan object the layer creates
+# and never destroys (the allocation is made inside the driver, under a layer frame). Entries therefore name a driver the
+# layer never creates objects on, a driver-internal error path, or a unit test. Each entry says why.
+
+# Mesa's gfxstream Vulkan ICD (libvulkan_gfxstream.so, installed by mesa-vulkan-drivers next to lavapipe; no device in the
+# container). The layer's device-B bring-up (icd.cpp bring_up_cand) tries a private instance on every loaded ICD to find
+# the one that matches device A. gfxstream_vk_CreateInstance (gfxstream_vk_device.cpp:344, Mesa 25.0.7) calls
+# vk_instance_init, which strdup's the application and engine names (vk_instance.c:108), then returns
+# VK_ERROR_INCOMPATIBLE_DRIVER (the layer passes the application's apiVersion; gfxstream has no vkEnumerateInstanceVersion
+# and accepts only 1.0) without vk_instance_finish: the strings leak inside gfxstream, and no instance handle exists for the
+# layer to destroy (layer log: MIRROR_ICD_DIAG candidate path=.../libvulkan_gfxstream.so skipped="vkCreateInstance
+# failed: VkResult -9"). The loader does not hit this path because it downgrades apiVersion to 1.0 for such an ICD.
+# Nothing else is ever created on gfxstream.
+leak:gfxstream_vk_CreateInstance
+
+# Unit tests (ctest under the sanitizer, step N.1). test_cbmap.cpp "slab: live count ..." uses a SlabPool on the stack;
+# SlabPool (slab.h) has no destructor by design (the layer's pools are process-lifetime statics, reachable, never
+# reported). test_log.cpp re-initialises the log several times; log.cpp start_writer leaks the previous ring on purpose
+# ("the old ring (tests only) is leaked on purpose"). Neither file's frames can appear in a layer stack.
+leak:test_cbmap.cpp
+leak:test_log.cpp

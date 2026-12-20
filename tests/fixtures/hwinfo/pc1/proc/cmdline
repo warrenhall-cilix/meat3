@@ -1,0 +1,1 @@
+BOOT_IMAGE=/vmlinuz-fake root=UUID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee rw quiet cryptdevice=/dev/nvme1n1p2:luks-fakefake-0000 amd_pstate=active mitigations=auto

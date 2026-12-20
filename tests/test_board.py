@@ -103,7 +103,7 @@ class TestBoard(unittest.TestCase):
                 fh.write(f"{v}\n")
 
     def test_gigabyte_x870e_map(self):
-        # real BACONATOR3000 readings (X870E AORUS PRO, IT8696E + IT87952E, frankcrawford it87)
+        # real owner-pc readings (X870E AORUS PRO, IT8696E + IT87952E, frankcrawford it87)
         self._ite("it8696_a008090a", {
             "in0_input": 1260, "in1_input": 2004, "in2_input": 2016, "in3_input": 2028, "in4_input": 1236,
             "in5_input": 1140, "in6_input": 1440, "in7_input": 3312, "in7_label": "3VSB", "in8_input": 3096,

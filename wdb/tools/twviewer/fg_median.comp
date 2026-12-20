@@ -1,0 +1,27 @@
+#version 450
+// Frame generation 3/4: 3x3 median over the block vector field, per component, edges clamped (twmath.h median3x3 is the reference).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 5) readonly buffer VR { int vr[]; };
+layout(set = 0, binding = 6) writeonly buffer VM { int vm[]; };
+layout(push_constant) uniform PC { int mode, w, h, hw, hh, bw, bh, curB, blk, rad; float t; } pc;
+int med9(int v[9]) {
+    for (int i = 1; i < 9; ++i) {
+        int k = v[i], j = i - 1;
+        while (j >= 0 && v[j] > k) { v[j + 1] = v[j]; --j; }
+        v[j + 1] = k;
+    }
+    return v[4];
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.bw || p.y >= pc.bh) return;
+    for (int c = 0; c < 2; ++c) {
+        int v[9];
+        for (int j = -1; j <= 1; ++j)
+            for (int i = -1; i <= 1; ++i) {
+                ivec2 q = clamp(p + ivec2(i, j), ivec2(0), ivec2(pc.bw - 1, pc.bh - 1));
+                v[(j + 1) * 3 + (i + 1)] = vr[(q.y * pc.bw + q.x) * 2 + c];
+            }
+        vm[(p.y * pc.bw + p.x) * 2 + c] = med9(v);
+    }
+}

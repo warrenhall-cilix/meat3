@@ -1,0 +1,133 @@
+# WDB mirror-mode extension allowlist: <extension name> <FORWARD|SPECIAL|LAYER_INTERNAL>
+#
+# Hand-maintained. Read by codegen/mirror.py. Mirror mode shows the application one device while the
+# layer drives two (A and B), so only what can be made to work on both is offered.
+#   FORWARD         commands/structs are mirrored mechanically (generated code unwraps handles per device)
+#   SPECIAL         the layer implements part or all of it by hand (hw_* commands, see mirror_overrides.txt)
+#   LAYER_INTERNAL  the layer may use it itself; the application never sees it
+# Anything NOT listed is hidden in mirror mode: its commands get no entry point and its structs are
+# stripped from pNext chains. Extensions HIDE-listed in ext_policy.txt are hidden even if a core
+# version promoted part of them (see hide_cmd / hide_struct in mirror_overrides.txt for core items).
+# Core-version commands (up to the vendored 1.4) are allowed unless hidden there.
+# `# ?` marks a doubtful entry (needs the owner's decision).
+
+# ---- FORWARD: KHR ----
+VK_KHR_push_descriptor                      FORWARD
+VK_KHR_maintenance4                         FORWARD
+VK_KHR_maintenance5                         FORWARD
+VK_KHR_maintenance6                         FORWARD
+VK_KHR_maintenance7                         FORWARD  # ?
+VK_KHR_maintenance8                         FORWARD  # ?
+VK_KHR_dynamic_rendering                    FORWARD
+VK_KHR_copy_commands2                       FORWARD
+VK_KHR_create_renderpass2                   FORWARD
+VK_KHR_depth_stencil_resolve                FORWARD
+VK_KHR_draw_indirect_count                  FORWARD
+VK_KHR_image_format_list                    FORWARD
+VK_KHR_format_feature_flags2                FORWARD
+VK_KHR_sampler_mirror_clamp_to_edge         FORWARD
+VK_KHR_separate_depth_stencil_layouts       FORWARD
+VK_KHR_shader_float16_int8                  FORWARD
+VK_KHR_shader_atomic_int64                  FORWARD
+VK_KHR_shader_integer_dot_product           FORWARD
+VK_KHR_shader_subgroup_extended_types       FORWARD
+VK_KHR_shader_float_controls                FORWARD
+VK_KHR_shader_float_controls2               FORWARD  # ?
+VK_KHR_spirv_1_4                            FORWARD
+VK_KHR_shader_maximal_reconvergence         FORWARD
+VK_KHR_shader_quad_control                  FORWARD
+VK_KHR_compute_shader_derivatives           FORWARD
+VK_KHR_fragment_shading_rate                FORWARD
+VK_KHR_fragment_shader_barycentric          FORWARD
+VK_KHR_vertex_attribute_divisor             FORWARD
+VK_KHR_index_type_uint8                     FORWARD
+VK_KHR_line_rasterization                   FORWARD
+VK_KHR_depth_clamp_zero_one                 FORWARD
+VK_KHR_pipeline_library                     FORWARD
+VK_KHR_uniform_buffer_standard_layout       FORWARD
+VK_KHR_driver_properties                    FORWARD
+VK_KHR_bind_memory2                         FORWARD
+VK_KHR_workgroup_memory_explicit_layout     FORWARD
+VK_KHR_cooperative_matrix                   FORWARD  # ?
+VK_KHR_unified_image_layouts                FORWARD  # ?
+VK_KHR_shader_relaxed_extended_instruction  FORWARD  # ?
+VK_KHR_load_store_op_none                   FORWARD
+
+# ---- FORWARD: EXT ----
+VK_EXT_mutable_descriptor_type              FORWARD
+VK_VALVE_mutable_descriptor_type            FORWARD  # alias of the EXT
+VK_EXT_descriptor_indexing                  FORWARD
+VK_EXT_robustness2                          FORWARD
+VK_EXT_image_robustness                     FORWARD
+VK_EXT_pipeline_robustness                  FORWARD
+VK_EXT_extended_dynamic_state               FORWARD
+VK_EXT_extended_dynamic_state2              FORWARD
+VK_EXT_extended_dynamic_state3              FORWARD
+VK_EXT_image_view_min_lod                   FORWARD
+VK_EXT_depth_clip_enable                    FORWARD
+VK_EXT_depth_clip_control                   FORWARD
+VK_EXT_depth_bias_control                   FORWARD
+VK_EXT_custom_border_color                  FORWARD
+VK_EXT_shader_stencil_export                FORWARD
+VK_EXT_shader_viewport_index_layer          FORWARD
+VK_EXT_shader_demote_to_helper_invocation   FORWARD
+VK_EXT_subgroup_size_control                FORWARD
+VK_EXT_texel_buffer_alignment               FORWARD
+VK_EXT_scalar_block_layout                  FORWARD
+VK_EXT_inline_uniform_block                 FORWARD
+VK_EXT_sampler_filter_minmax                FORWARD
+VK_EXT_conservative_rasterization           FORWARD
+VK_EXT_sample_locations                     FORWARD
+VK_EXT_fragment_shader_interlock            FORWARD
+VK_EXT_shader_image_atomic_int64            FORWARD
+VK_EXT_shader_atomic_float                  FORWARD
+VK_EXT_shader_atomic_float2                 FORWARD
+VK_EXT_image_sliced_view_of_3d              FORWARD
+VK_EXT_non_seamless_cube_map                FORWARD
+VK_EXT_dynamic_rendering_unused_attachments FORWARD
+VK_EXT_attachment_feedback_loop_layout      FORWARD
+VK_EXT_attachment_feedback_loop_dynamic_state FORWARD
+VK_EXT_mesh_shader                          FORWARD
+VK_EXT_transform_feedback                   FORWARD
+VK_EXT_vertex_attribute_divisor             FORWARD  # vkd3d-proton requires the EXT (spec >= 3), not the KHR
+VK_EXT_line_rasterization                   FORWARD  # vkd3d-proton queries the EXT, not the KHR
+VK_EXT_conditional_rendering                FORWARD
+VK_EXT_primitive_topology_list_restart      FORWARD
+VK_EXT_primitives_generated_query           FORWARD
+VK_EXT_4444_formats                         FORWARD
+VK_EXT_pipeline_creation_feedback           FORWARD
+VK_EXT_pipeline_creation_cache_control      FORWARD
+VK_EXT_graphics_pipeline_library            FORWARD
+VK_EXT_memory_priority                      FORWARD
+VK_EXT_pageable_device_local_memory         FORWARD
+VK_EXT_zero_initialize_device_memory        FORWARD  # ?
+VK_EXT_shader_replicated_composites         FORWARD  # ?
+
+# ---- FORWARD: vendor ----
+VK_MESA_image_alignment_control             FORWARD
+VK_AMD_shader_core_properties               FORWARD
+VK_AMD_shader_core_properties2              FORWARD
+VK_AMD_buffer_marker                        FORWARD
+VK_AMD_device_coherent_memory               FORWARD
+
+# ---- SPECIAL (part or all hand-written) ----
+VK_KHR_swapchain                            SPECIAL
+VK_KHR_timeline_semaphore                   SPECIAL
+VK_KHR_synchronization2                     SPECIAL  # barriers/timestamps are generated, vkQueueSubmit2 is hand-written
+VK_KHR_buffer_device_address                SPECIAL
+VK_KHR_descriptor_update_template           SPECIAL
+VK_KHR_map_memory2                          SPECIAL
+VK_EXT_memory_budget                        SPECIAL
+VK_KHR_calibrated_timestamps                SPECIAL
+VK_EXT_calibrated_timestamps                SPECIAL
+VK_EXT_debug_utils                          SPECIAL
+VK_EXT_debug_marker                         SPECIAL
+VK_EXT_private_data                         SPECIAL
+VK_EXT_device_fault                         SPECIAL
+VK_KHR_external_memory_fd                   SPECIAL
+VK_KHR_external_semaphore_fd                SPECIAL
+VK_KHR_external_fence_fd                    SPECIAL
+
+# ---- LAYER_INTERNAL ----
+VK_EXT_external_memory_dma_buf              LAYER_INTERNAL
+VK_EXT_external_memory_host                 LAYER_INTERNAL

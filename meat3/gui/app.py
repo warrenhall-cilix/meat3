@@ -14,17 +14,20 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainW
                                QMessageBox, QPushButton, QStatusBar, QSystemTrayIcon, QTabWidget,
                                QVBoxLayout, QWidget)
 
+from meat3.gui.baconator import BaconatorPage, TITLE as BACONATOR_TITLE
+from meat3.gui.framegen import FrameGenPage, TITLE as FRAMEGEN_TITLE
 from meat3.gui.client import DaemonLink, default_socket_path
 from meat3.gui.cores import CoresPage
 from meat3.gui.experimental import ExperimentalPage
 from meat3.gui.graphs import GraphsPage
 from meat3.gui.common import (THEMES, KdeSchemeWatcher, SensorStore, app_icon, apply_theme,
-                              install_none_refcount_guard, paint_backdrop, setting_bool, settings, theme,
+                              install_none_refcount_guard, install_wheel_guard, paint_backdrop, setting_bool, settings, theme,
                               theme_name)
 from meat3.gui.osd import OsdPage, OsdStyle, OverlayWindow
 from meat3.gui.overlay_proc import OverlayProxy, want_separate_process
 from meat3.gui.overclock import OverclockPage
 from meat3.gui.sensors import SensorsPage
+from meat3.gui.system import SystemPage, TITLE as SYSTEM_TITLE
 from meat3.gui.update import UpdateDialog
 
 APP_TITLE = "meat³"
@@ -104,9 +107,24 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.cores, "Cores")
         self.tabs.addTab(self.overclock, "Overclock")
         self.tabs.addTab(self.osd, "OSD")
+        # Wendy's Double Baconator sits under Experimental: one top-level tab, two pages inside it.
+        self.baconator = BaconatorPage(self.link)
         self.experimental = ExperimentalPage(self.link)
-        self.tabs.addTab(self.experimental, "Experimental")
+        self.exp_tabs = QTabWidget()
+        self.exp_tabs.setDocumentMode(True)
+        self.exp_tabs.addTab(self.experimental, "Hardware")
+        self.exp_tabs.addTab(self.baconator, BACONATOR_TITLE)
+        self.framegen = FrameGenPage(gated=True)
+        self.framegen.osd_rows_changed.connect(self.osd.regenerate_if_present)
+        self.exp_tabs.addTab(self.framegen, FRAMEGEN_TITLE)
+        self.experimental.accepted_changed.connect(self.framegen.set_experimental)
+        self.framegen.open_experimental.connect(lambda: self.show_page(self.experimental))
+        self.tabs.addTab(self.exp_tabs, "Experimental")
+        self.system = SystemPage(self.link)
+        self.tabs.addTab(self.system, SYSTEM_TITLE)
         self.experimental.accepted_changed.connect(self.overclock.set_experimental)
+        self.experimental.accepted_changed.connect(self.baconator.set_experimental)
+        self.baconator.open_experimental.connect(lambda: self.show_page(self.experimental))
         v.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
 
@@ -137,7 +155,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.poll_lbl)
         sb.addPermanentWidget(self.conn_lbl)
 
-        for page in (self.sensors, self.graphs, self.cores, self.overclock, self.osd):
+        for page in (self.sensors, self.graphs, self.cores, self.overclock, self.osd, self.system, self.baconator):
             page.status.connect(lambda m: self.statusBar().showMessage(m, 6000))
         self.sensors.osd_toggle_requested.connect(self._osd_toggle_item)
         self.sensors.graph_ids = self.graphs.ids
@@ -182,15 +200,55 @@ class MainWindow(QMainWindow):
             grp.addAction(a)
             self.theme_actions[key] = a
         m.addSeparator()
-        for i, name in enumerate(("Sensors", "Graphs", "Cores", "Overclock", "OSD")):
+        for i, name in enumerate(("Sensors", "Graphs", "Cores", "Overclock", "OSD", "Experimental")):
             a = m.addAction(name, lambda i=i: self.tabs.setCurrentIndex(i))
             a.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
+        a = m.addAction(BACONATOR_TITLE, lambda: self.show_page(self.baconator))
+        a.setShortcut(QKeySequence("Ctrl+7"))
+        a = m.addAction(SYSTEM_TITLE, lambda: self.show_page(self.system))
+        a.setShortcut(QKeySequence("Ctrl+8"))
         m = mb.addMenu("&OSD")
         self.act_osd = m.addAction("OSD enabled", self.toggle_osd)
         self.act_osd.setCheckable(True)
         m = mb.addMenu("&Help")
         m.addAction("Check for updates…", self.show_updates)
         m.addAction("About meat³", self._about)
+
+    def show_page(self, page) -> None:
+        """Bring a page to the front, whether it is a top-level tab or one of the pages under Experimental."""
+        i = self.exp_tabs.indexOf(page)
+        if i >= 0:
+            self.exp_tabs.setCurrentIndex(i)
+            page = self.exp_tabs
+        self.tabs.setCurrentIndex(self.tabs.indexOf(page))
+
+    def _tray_bcn_open(self) -> None:
+        """Tray: bring the window up on the Baconator page (Experimental > Wendy's Double Baconator, the switch at
+        its top)."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.show_page(self.baconator)
+
+    def _tray_bcn_show(self, on: bool) -> None:
+        if getattr(self, "tray_bcn", None) is None:
+            return
+        self.tray_bcn.blockSignals(True)
+        self.tray_bcn.setChecked(bool(on))
+        self.tray_bcn.blockSignals(False)
+        self.tray_bcn.setText("Wendy's Double Baconator: " + ("On" if on else "Off"))
+
+    def _tray_bcn_refresh(self) -> None:
+        def done(r: dict) -> None:
+            ok = bool(r.get("ok")) and isinstance(r.get("switch"), dict)
+            self.tray_bcn.setEnabled(ok and bool(r.get("can_write", True)))
+            if ok:
+                self._tray_bcn_show(bool(r["switch"].get("on")))
+        if getattr(self.link, "is_connected", True):
+            self.link.request({"cmd": "baconator_get"}, done)
+
+    def _tray_bcn_toggled(self) -> None:
+        self.baconator.set_switch(self.tray_bcn.isChecked())
 
     def _build_tray(self):
         self.tray: Optional[QSystemTrayIcon] = None
@@ -202,6 +260,14 @@ class MainWindow(QMainWindow):
         self.tray_show = menu.addAction("Hide window", self.toggle_window)
         self.tray_osd = menu.addAction("OSD enabled", self.toggle_osd)
         self.tray_osd.setCheckable(True)
+        # the Baconator's master switch (docs/baconator.md "The switch"); its state is asked for when the menu opens
+        self.tray_bcn = menu.addAction("Wendy's Double Baconator", self._tray_bcn_toggled)
+        self.tray_bcn.setCheckable(True)
+        self.tray_bcn.setEnabled(False)
+        menu.aboutToShow.connect(self._tray_bcn_refresh)
+        self.baconator.switch_changed.connect(self._tray_bcn_show)
+        # ... and the page itself, under Experimental (show_page)
+        self.tray_bcn_open = menu.addAction(BACONATOR_TITLE + "…", self._tray_bcn_open)
         menu.addSeparator()
         menu.addAction("Quit", self.quit)
         self.tray.setContextMenu(menu)
@@ -242,6 +308,7 @@ class MainWindow(QMainWindow):
         self.sensors.model.repaint_all()      # colours are computed in data(); keep expansion
         self.overclock.signature = ()       # rebuild rows so danger colours follow the theme
         self.overclock.refresh()
+        self.baconator.retheme()
 
     def paintEvent(self, e):
         if theme().glass:
@@ -421,6 +488,7 @@ class MainWindow(QMainWindow):
         st.setValue("window/tab", self.tabs.currentIndex())
         st.sync()
         self.store.stop_log()
+        self.system.stop()
         self.overlay.hide()
         self.overlay.close()
         self.link.stop()
@@ -466,6 +534,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     QApplication.setDesktopFileName("meat3")
     app = QApplication.instance() or QApplication([sys.argv[0]] + qt_args)
     install_none_refcount_guard()
+    install_wheel_guard(app)
     server = single_instance(args.socket)
     if server is None:
         return 0                          # an earlier window took the request and raised itself

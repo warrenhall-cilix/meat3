@@ -1,0 +1,37 @@
+# ThreadSanitizer "driver" rules for scripts/test-sanitize-lavapipe.sh. NOT a runtime TSAN_OPTIONS=suppressions file:
+# TSan matches a suppression against any frame of any stack of a report, so a rule naming lavapipe would also hide a race
+# between the layer and the driver. scripts/sanitize/classify.py applies these rules itself, and only to reports that have
+# no layer frame in an access stack (every report with a layer frame is a finding, whatever these rules say).
+#
+# Syntax as TSan's: <type>:<pattern>, type race | deadlock | thread | mutex | signal | *; the pattern is a substring of a
+# frame's function, file or module. Each rule says why the reports it names are not the layer's.
+
+# lavapipe (libvulkan_lvp.so) and the llvmpipe gallium driver it carries run every queue on their own threads and
+# synchronise them with Mesa's own primitives (futex-based simple_mtx, util_queue fences, C11 atomics compiled without
+# TSan instrumentation), which TSan cannot see. A report whose accesses are all inside the driver (memcpy / memset /
+# free interceptors called from lavapipe's worker threads) with no layer frame is the driver's own threading, seen
+# through an uninstrumented library.
+race:libvulkan_lvp.so
+deadlock:libvulkan_lvp.so
+mutex:libvulkan_lvp.so
+
+# LLVM (libLLVM, used by llvmpipe to JIT shaders): same reason; its thread pool and caches are uninstrumented.
+race:libLLVM
+deadlock:libLLVM
+
+# Xlib / xcb (the windowed scenarios' surface, used by the WSI inside lavapipe and by the test tool): libX11's own
+# locking (XInitThreads display lock) is not visible to TSan when taken inside the uninstrumented library.
+race:libX11.so
+race:libxcb.so
+deadlock:libX11.so
+
+# The unit tests' forked children (ctest under TSan, never a layer run):
+# test_forced_unwind.cpp child(): a thread holding the test's std::mutex through a lock_guard is cancelled inside the
+# guarded callee, the forced unwind runs the guard's destructor, and the child then try_locks the mutex. The try_lock
+# succeeds (the test passes: the mutex was free), but TSan reports "double lock of a mutex": it does not record the release
+# made while the cancelled thread unwinds. Seen on w8-base 6a4eb5f and join-h alike (2026-11-18).
+mutex:test_forced_unwind.cpp
+# test_sigdefer.cpp: the deferred SIGQUIT is re-raised and the application's handler is called through call_orig; the
+# first call of that handler goes through the dynamic linker's lazy binding, which allocates (malloc inside
+# ld-linux-aarch64.so.1). The unsafe call is the loader's, not the layer's.
+signal:ld-linux-aarch64.so.1

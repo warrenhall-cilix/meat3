@@ -11,10 +11,11 @@ from collections import deque
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QPointF, QRectF, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QObject, QPointF, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath,
-                           QPalette, QPen, QPixmap, QPolygonF)
-from PySide6.QtWidgets import QApplication, QStyleFactory
+                           QPalette, QPen, QPixmap, QPolygonF, QWheelEvent)
+from PySide6.QtWidgets import (QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QScrollBar,
+                               QStyleFactory)
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 
@@ -885,3 +886,45 @@ def install_none_refcount_guard() -> bool:
           f"(None refcount leak, {leak}/200 calls). A guard is installed, but PySide6 6.12.0 on 3.10 also "
           "crashes in other ways - use Python >= 3.12, or `pip install 'pyside6==6.9.*'`.", file=sys.stderr)
     return True
+
+
+# ----------------------------------------------------------------------------- mouse wheel never changes a value
+
+class WheelGuard(QObject):
+    """Application-wide: the mouse wheel over a slider, dial, spin box or combo box scrolls the page instead of
+    changing the value (focused or not). The wheel event is handed up the parent chain, so a scroll area
+    above it still scrolls. Scroll bars, lists, tables, graphs and text boxes are not touched; dragging,
+    clicking, arrow keys and typing work as before. One filter on the QApplication covers widgets built later."""
+
+    CHANGERS = (QAbstractSlider, QAbstractSpinBox, QComboBox)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() != QEvent.Wheel or not isinstance(obj, self.CHANGERS) or isinstance(obj, QScrollBar):
+            return False
+        # a re-sent event is not propagated up the parent chain by Qt, so walk up until a widget takes it
+        # (the scroll area's viewport); one that is already at its limit ignores it and the next one up gets it
+        w = obj.parentWidget()
+        while w is not None:
+            gp = ev.globalPosition()
+            fwd = QWheelEvent(QPointF(w.mapFromGlobal(gp.toPoint())), gp, ev.pixelDelta(), ev.angleDelta(),
+                              ev.buttons(), ev.modifiers(), ev.phase(), ev.inverted(), ev.source())
+            fwd.ignore()
+            QApplication.sendEvent(w, fwd)
+            if fwd.isAccepted():
+                break
+            w = w.parentWidget()
+        ev.accept()
+        return True
+
+
+_wheel_guard = None
+
+
+def install_wheel_guard(app=None) -> "WheelGuard":
+    """Install the WheelGuard once on the QApplication (see the class)."""
+    global _wheel_guard
+    app = app or QApplication.instance()
+    if _wheel_guard is None and app is not None:
+        _wheel_guard = WheelGuard(app)
+        app.installEventFilter(_wheel_guard)
+    return _wheel_guard

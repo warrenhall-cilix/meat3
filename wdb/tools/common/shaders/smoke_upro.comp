@@ -1,0 +1,15 @@
+#version 450
+// wdb_smoke upload_storage_ro (review F3): reads constants from a large upload-class storage buffer that the pipeline never writes
+// (binding 0, NonWritable: the way vkd3d-proton binds its upload chunks) and writes their sum to a small device-local buffer
+// (binding 1). A layer that decides GPU writes per pipeline and binding must merge nothing back from binding 0's memory.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) readonly buffer Up { uint c[]; } up;
+layout(set = 0, binding = 1, std430) buffer Out { uint r[4]; } o;
+layout(push_constant) uniform PC { uint off; uint n; } pc;
+
+void main() {
+    uint s = 0u;
+    for (uint i = 0u; i < pc.n; ++i) s += up.c[pc.off + i];
+    o.r[0] = s;
+    o.r[1] = up.c[pc.off];
+}

@@ -1,0 +1,52 @@
+{
+ "model_name": "Fake SATA SSD 500G",
+ "serial_number": "FAKE-SATA-SERIAL-77",
+ "firmware_version": "2B6Q",
+ "wwn": {
+  "naa": 5,
+  "oui": 9999,
+  "id": 123456789
+ },
+ "rotation_rate": 0,
+ "sata_version": {
+  "string": "SATA 3.3"
+ },
+ "smart_status": {
+  "passed": true
+ },
+ "temperature": {
+  "current": 34
+ },
+ "power_on_time": {
+  "hours": 4000
+ },
+ "power_cycle_count": 600,
+ "ata_smart_attributes": {
+  "table": [
+   {
+    "id": 5,
+    "name": "Reallocated_Sector_Ct",
+    "value": 100,
+    "raw": {
+     "value": 0
+    }
+   },
+   {
+    "id": 177,
+    "name": "Wear_Leveling_Count",
+    "value": 97,
+    "raw": {
+     "value": 12
+    }
+   },
+   {
+    "id": 241,
+    "name": "Total_LBAs_Written",
+    "value": 99,
+    "raw": {
+     "value": 20000000000
+    }
+   }
+  ]
+ }
+}

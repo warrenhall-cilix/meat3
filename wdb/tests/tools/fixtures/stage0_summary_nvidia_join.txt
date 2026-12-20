@@ -1,0 +1,33 @@
+WDB Stage 0 summary
+run_dir: /home/user/wdb-test/join/runs/stage0-owner-pc-20261118-113729
+kit: wdb 9fdc25d built 2026-11-18T11:36:55Z vulkan-headers v1.4.365 
+started: 2026-11-18T11:37:30Z
+gpu_mode: single (auto; discrete GPUs detected: 1)
+igpu present: 0000:79:00.0 (vram 536870912, by bridge)
+gpu_a: 0000:01:00.0 (WDB_GPU_A in every launch line of this kit)
+gpu_vendor: nvidia
+vulkan_driver: nvidia (source: vkcheck; driverID 4, driverName "NVIDIA", kernel driver nvidia)
+driver_version: 615.78.08
+nvidia_kernel_modules: open (NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  615.78.08  Release Build  (owner@owner-pc)  Sat 31 Oct 09:13:21 GMT 2026)
+nvidia_smi: driver_version, name, vbios_version, pcie.link.gen.current, pcie.link.width.current, memory.total [MiB]|615.78.08, NVIDIA GeForce RTX 5080, 98.03.3B.C0.6F, 5, 16, 16303 MiB
+note: the Vulkan driver is nvidia, not RADV: the RADV-specific steps are SKIPPED, each with its reason; on this driver (nvidia) single-card isolation of device B is not available (the mechanism patches the amdgpu_device_initialize slot of libdrm_amdgpu, a RADV detail). Whether a game that uses buffer device addresses (every D3D12 game through vkd3d-proton, and DXVK 2.7+) still runs with B executing is the layer's own decision, shown by MIRROR_TOPOLOGY in the smoke and game logs: topology=SameIso b_exec=full (its replay probe said yes, so no isolation is needed) or topology=SameShared (measure-only on one card). Read that line; do not assume either
+note: single-GPU mode: bda_probe and p2p_bench skipped; hostshare_same validates the dma-buf export/import mechanics only, not cross-card sharing
+step           status   exit  secs   note
+recon          ok       0     2       
+install        ok       0     0       
+vkcheck_host   ok       0     0       layer inserted per loader debug;recon log written: layer-vkcheck-515776.log;
+vkcheck_pv     ok       0     1       sniper: /home/user/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper;home_shared=yes;layer inserted per loader debug;recon log written: layer-vkcheck-516285.log;
+uffd_host      ok       0     12      
+uffd_pv        ok       0     13      sniper: /home/user/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper;
+bda_probe      SKIPPED  77    0      needs a second GPU (same-device replay shares one GPU VM, so the result would be meaningless) 
+hostshare_same ok       0     5       same-device: validates the dma-buf export/import mechanics only, NOT cross-card sharing;
+p2p_bench      SKIPPED  77    0      needs a second GPU 
+Display (desktop's view, from recon/display-summary.txt; the game's own present pacing is PRESENT_TIMING in the layer log):
+  session: XDG_SESSION_TYPE=tty WAYLAND_DISPLAY=wayland-1 DISPLAY=:0 XDG_CURRENT_DESKTOP=[unset]
+  xrandr current: Virtual-SF-Virtual 2560x1440 119.95Hz
+  kscreen-doctor: Virtual-SF-Virtual disabled current=2:2560x1440@120.00* vrr=incapable
+  wlr-randr: [not available]
+  gdctl: [not available]
+  gnome-randr: [not available]
+  amdgpu freesync_video: 0
+finished: 2026-11-18T11:38:03Z

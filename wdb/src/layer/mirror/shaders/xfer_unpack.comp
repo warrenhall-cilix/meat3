@@ -1,0 +1,77 @@
+#version 450
+// Ruling 58 (docs/AFR.md section 21): the packed transfer's decoder. One workgroup per block of 64 texels: reads the block's
+// header and plane words from the slot (binding 1, shared host memory) and writes the raw stream (binding 0, the consumer's
+// device-local buffer that is then copied into the image). Reference: src/layer/mirror/xfer_pack_logic.h (decode_block).
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) buffer Raw { uint raw[]; };
+layout(std430, set = 0, binding = 1) buffer Slot { uint slot[]; };
+layout(push_constant) uniform P {
+    uint ntex, nblocks, esize, nch, fixed_, fill, data_word, hdr_words, counter_word, gx, mode, pad;
+} pc;
+
+shared uint s_words[128];
+shared uint s_hdr[4];
+
+void main() {
+    const uint blk = gl_WorkGroupID.y * pc.gx + gl_WorkGroupID.x;
+    if (blk >= pc.nblocks) return;  // the whole workgroup
+    const uint i = gl_LocalInvocationID.x;
+    const uint t = blk * 64u + i;
+    const bool valid = t < pc.ntex;
+    const uint tw = pc.esize / 8u;  // words per texel
+    const uint src = pc.data_word + blk * (8u * pc.esize);
+    if (slot[3] == 1u) {  // raw_all (the host decoded the slot in place): uniform over the dispatch
+        if (valid)
+            for (uint k = 0u; k < tw; ++k) raw[t * tw + k] = slot[src + i * tw + k];
+        return;
+    }
+    if (pc.fixed_ == 0u && i < pc.hdr_words) s_hdr[i] = slot[16u + blk * pc.hdr_words + i];
+    barrier();
+    uint base[4], w[4];
+    uint nw = 0u;
+    for (uint c = 0u; c < 4u; ++c) {
+        base[c] = 0u;
+        w[c] = 0u;
+        if (c < pc.nch) {
+            if (pc.fixed_ != 0u) {
+                w[c] = pc.esize;
+            } else if (pc.esize == 8u) {
+                base[c] = (s_hdr[0] >> (8u * c)) & 0xFFu;
+                w[c] = (s_hdr[1] >> (4u * c)) & 0xFu;
+            } else {
+                base[c] = (s_hdr[c >> 1] >> (16u * (c & 1u))) & 0xFFFFu;
+                w[c] = (s_hdr[2] >> (5u * c)) & 0x1Fu;
+            }
+        }
+        nw += 2u * w[c];
+    }
+    for (uint j = i; j < nw; j += 64u) s_words[j] = slot[src + j];
+    barrier();
+    if (!valid) return;
+    const uint emask = pc.esize == 8u ? 0xFFu : 0xFFFFu;
+    uint v[4];
+    uint off = 0u;
+    for (uint c = 0u; c < 4u; ++c) {
+        if (c >= pc.nch) {
+            v[c] = pc.fill;
+            continue;
+        }
+        uint val = 0u;
+        if (w[c] > 0u) {
+            const uint bit = i * w[c];
+            const uint wi = off + (bit >> 5);
+            const uint sh = bit & 31u;
+            val = s_words[wi] >> sh;
+            if (sh + w[c] > 32u) val |= s_words[wi + 1u] << (32u - sh);
+            val &= (1u << w[c]) - 1u;
+        }
+        v[c] = (val + base[c]) & emask;
+        off += 2u * w[c];
+    }
+    if (pc.esize == 8u) {
+        raw[t] = v[0] | (v[1] << 8) | (v[2] << 16) | (v[3] << 24);
+    } else {
+        raw[2u * t] = v[0] | (v[1] << 16);
+        raw[2u * t + 1u] = v[2] | (v[3] << 16);
+    }
+}

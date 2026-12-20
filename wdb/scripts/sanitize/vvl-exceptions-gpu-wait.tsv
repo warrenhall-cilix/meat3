@@ -1,0 +1,16 @@
+# Ruling 67a (review 4 N3): the list used ONLY by scripts/test-afr-lavapipe.sh 25.5's one gpu-form run under --twin
+# (pk-vvl-gpu-d2-afr_dep_pingpong: WDB_AFR_DEPSYNC_WAIT=gpu asked by name, depth 2, packing). It is the main list
+# (vvl-exceptions.tsv) plus VX4 and VX5. They are NOT false positives: with the gpu form the application's binary semaphore
+# (its submit's signal, waited by its present / next submit) ends up behind the copy-in's wait for a timeline value the layer
+# signals from the CPU later (docs/AFR.md 17.10, the wait-before-signal pattern, F3). Vulkan allows a timeline wait submitted
+# before its signal, but then a binary semaphore signalled behind it is not "pending" when it is waited, which the spec forbids.
+# RADV serves timeline semaphores with a submit thread and runs it correctly (measured, soaked); other drivers are not verified,
+# which is why WDB_AFR_DEPSYNC_WAIT=auto is gpu only on a RADV pair (ruling 67a). Listed so the problem stays visible.
+# VX6 (review 5 F5): the same host-signalled wait hides the order of the scenario's own query copies from the validation layer.
+# Columns as vvl-exceptions.tsv.
+VX1	UNASSIGNED-VkPresentInfoKHR-pImageIndices-MissingAcquireWait	deferred_present,acquire_waited,chain_clean	docs/stage2b/background/sanitizer-findings.md section 7.3
+VX2	SYNC-HAZARD-WRITE-AFTER-PRESENT	deferred_present,use_after_acquire	docs/stage2b/background/sanitizer-findings.md section 7.2
+VX3	SYNC-HAZARD-PRESENT-AFTER-WRITE	deferred_present,overlap_gpu,chain_clean,write_before_present	docs/stage2b/background/sanitizer-findings.md section 7.4
+VX4	VUID-vkQueueSubmit-pWaitSemaphores-03238	overlap_gpu	docs/AFR.md 17.10 (ruling 67a): a binary wait behind the layer's host-signalled timeline value
+VX5	VUID-vkQueuePresentKHR-pWaitSemaphores-03268	overlap_gpu	docs/AFR.md 17.10 (ruling 67a): the present's binary wait behind the same
+VX6	SYNC-HAZARD-WRITE-AFTER-WRITE	overlap_gpu	docs/AFR.md 17.18.4 (review 5 F5): afr_dep_pingpong's own vkCmdCopyQueryPoolResults into one buffer in consecutive frames; under the gpu form the frames are ordered through the layer's host-signalled timeline wait (wait-before-signal), which synchronisation validation does not follow; also under at=start (JOIN.md round-4 digest)

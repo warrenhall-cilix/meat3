@@ -55,6 +55,21 @@ DEFAULTS = {
     # `meat3-bin --oc-probe` has verified it on this chip ("svi3"), with the SMU firmware it was verified
     # on; the voltage control is locked until then. max_vid caps the voltage control (hard cap 1.45 V).
     "manual_oc": {"vid_encoding": None, "verified_smu": None, "max_vid": 1.40},
+    # Wendy's Double Baconator (the WDB alternate-frame-rendering Vulkan layer). The daemon renders these to
+    # /tmp/meat3/wdb.conf, which a game started with WDB_ENABLE=1 WDB_CONFIG=/tmp/meat3/wdb.conf reads once.
+    # Changed through baconator_set (validated: meat3/core/baconator.py). `enabled` is the user's master switch
+    # "Wendy's Double Baconator: On / Off" (baconator_switch; Off after install); `scan_always` is the administrator's
+    # switch that makes the daemon look for running games even when the layer is not installed system-wide (a
+    # per-user install). Before the master switch, `enabled` meant what `scan_always` means now (meat3d migrates it).
+    "baconator": {"enabled": False, "scan_always": False, "mode": "afr", "gpu_a": "", "gpu_b": "", "pattern": "ab", "exec": "owner",
+                  "hud": "log", "hud_pos": "top-right", "games": [], "same_device": False, "log_level": "info",
+                  "depth": "auto", "pace": "auto", "pace_policy": "release", "latency": "off", "latency_site": "auto",
+                  "present_queue": "auto", "report": "0", "depsync": "auto", "audit": "0", "vsync": "app", "history": "sync", "extra": [],
+                  # meat3d holds the pair's GPU clocks up while the switch is On (meat3/core/clockhold.py)
+                  "hold_clocks": False,
+                  # per-game profiles: {Steam app id or exe name: {name, processes, enabled, mode, ...}}, written as
+                  # "[process ...]" blocks (baconator_profile_set / _del; meat3/core/baconator.py PROFILE_FIELDS)
+                  "profiles": {}},
     # Controls applied when meat3d starts, e.g. {"cpu0.smu.co_core0": -20} (meat3-cotune --save-boot).
     "apply_on_start": {},
     # Safety guards evaluated by the daemon every poll. sensor: glob on sensor id ("*" wildcard),

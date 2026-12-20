@@ -1,0 +1,209 @@
+diff --git a/tools/d4r_nvngx_shim.cpp b/tools/d4r_nvngx_shim.cpp
+index c95c729..ae74f33 100644
+--- a/tools/d4r_nvngx_shim.cpp
++++ b/tools/d4r_nvngx_shim.cpp
+@@ -3402,6 +3402,7 @@ struct VulkanInterop
+     PFN_vkUnmapMemory unmap = nullptr;
+     PFN_vkCmdPipelineBarrier barrier = nullptr;
+     PFN_vkCmdCopyImageToBuffer copyImageToBuffer = nullptr;
++    PFN_vkCmdUpdateBuffer updateBuffer = nullptr; // WDB motion-vector tap only; optional
+     PFN_vkCmdCopyBuffer copyBuffer = nullptr;
+     PFN_vkCmdCopyBufferToImage copyBufferToImage = nullptr;
+     PFN_vkCmdBlitImage blit = nullptr;
+@@ -3835,6 +3836,7 @@ static void init_vram_interop()
+     load(g_vk.copyBufferToImage, "vkCmdCopyBufferToImage");
+     load(g_vk.blit, "vkCmdBlitImage");
+     g_vk.fill = reinterpret_cast<PFN_vkCmdFillBuffer>(deviceProc(g_vk.device, "vkCmdFillBuffer"));
++    g_vk.updateBuffer = reinterpret_cast<PFN_vkCmdUpdateBuffer>(deviceProc(g_vk.device, "vkCmdUpdateBuffer"));
+     load(g_vk.createSemaphore, "vkCreateSemaphore");
+     load(g_vk.destroySemaphore, "vkDestroySemaphore");
+     load(g_vk.signalSemaphore, "vkSignalSemaphore");
+@@ -10963,6 +10965,179 @@ static void read_profile_timestamps(Feature& feature, uint32_t frame, FrameTimin
+ static NgxResult fsr_rr_evaluate(Feature& feature, ID3D12GraphicsCommandList* list, ID3D12Resource* color,
+                                  ID3D12Resource* depth, ID3D12Resource* motion, ID3D12Resource* output,
+                                  ID3D12Resource* exposure, void* parameters, const FrameParams& p, uint32_t frame);
++// ---- WDB motion-vector tap (D4R_WDB_TAP=1) ---------------------------------------------------------------------
++// Copy of WdbMvTapMarker from wdb/src/layer/pair/pair_tw_mvtap.h (the contract with the Vulkan layer below Wine).
++// The layer cannot be called from here, so each evaluate records, in the game's command buffer:
++//   vkCmdUpdateBuffer(marker) ; vkCmdCopyImageToBuffer(motion 1x1) ; vkCmdCopyImageToBuffer(depth 1x1)
++// and the layer recognises the sequence. Off by default; never fails the evaluate.
++#define WDB_MVTAP_MAGIC "WDBMV001"
++#define WDB_MVTAP_FLAG_RESET 1u
++#define WDB_MVTAP_FLAG_DEPTH_INVERTED 2u
++#define WDB_MVTAP_FLAG_MV_JITTERED 4u
++struct WdbMvTapMarker
++{
++    char magic[8];
++    uint32_t frame, flags;
++    uint32_t render_w, render_h;
++    uint32_t out_w, out_h;
++    float jitter_x, jitter_y;
++    float mv_scale_x, mv_scale_y;
++    uint32_t mv_x, mv_y;
++    uint32_t depth_x, depth_y;
++};
++static_assert(sizeof(WdbMvTapMarker) == 64);
++
++static void wdb_tap_record(ID3D12GraphicsCommandList* list, const Feature& feature, ID3D12Resource* depth,
++                           ID3D12Resource* motion, const FrameParams& p, uint32_t frame)
++{
++    static const bool enabled = env_uint("D4R_WDB_TAP", 0) == 1;
++    if (!enabled || feature.nativeVulkan)
++        return;
++    static VkBuffer tapBuffer = VK_NULL_HANDLE;
++    static VkDevice tapDevice = VK_NULL_HANDLE;
++    static bool dead = false, logged = false;
++    auto fail = [&](const char* why) {
++        if (!dead)
++            logf("WDB tap: disabled, %s (frame %u)", why, frame);
++        dead = true;
++    };
++    if (dead)
++        return;
++    if (!g_vk.ready || g_vk.interop == nullptr || g_vk.device == VK_NULL_HANDLE)
++    {
++        static bool waiting = false; // interop may become ready later: log once, keep trying
++        if (!waiting)
++            logf("WDB tap: VRAM interop not ready yet, skipping (frame %u)", frame);
++        waiting = true;
++        return;
++    }
++    if (g_vk.updateBuffer == nullptr || g_vk.copyImageToBuffer == nullptr)
++        return fail("vkCmdUpdateBuffer/vkCmdCopyImageToBuffer unavailable");
++    if (tapBuffer != VK_NULL_HANDLE && tapDevice != g_vk.device)
++        tapBuffer = VK_NULL_HANDLE; // new device: the old buffer died with it
++    if (tapBuffer == VK_NULL_HANDLE)
++    {
++        VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
++        info.size = 256;
++        info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
++        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
++        VkBuffer buffer = VK_NULL_HANDLE;
++        VkMemoryRequirements need = {};
++        VkResult result = g_vk.createBuffer(g_vk.device, &info, nullptr, &buffer);
++        if (result == VK_SUCCESS)
++            g_vk.bufferRequirements(g_vk.device, buffer, &need);
++        uint32_t type = 32;
++        for (uint32_t i = 0; result == VK_SUCCESS && i < g_vk.memory.memoryTypeCount && type == 32; ++i)
++            if ((need.memoryTypeBits >> i & 1) && (g_vk.memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
++                type = i;
++        for (uint32_t i = 0; result == VK_SUCCESS && i < g_vk.memory.memoryTypeCount && type == 32; ++i)
++            if (need.memoryTypeBits >> i & 1)
++                type = i;
++        VkDeviceMemory memory = VK_NULL_HANDLE;
++        if (result == VK_SUCCESS && type == 32)
++            result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
++        if (result == VK_SUCCESS)
++        {
++            VkMemoryAllocateInfo allocation = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
++            allocation.allocationSize = need.size;
++            allocation.memoryTypeIndex = type;
++            result = g_vk.allocate(g_vk.device, &allocation, nullptr, &memory);
++        }
++        if (result == VK_SUCCESS)
++            result = g_vk.bindBuffer(g_vk.device, buffer, memory, 0);
++        if (result != VK_SUCCESS)
++        {
++            if (memory != VK_NULL_HANDLE) g_vk.free(g_vk.device, memory, nullptr);
++            if (buffer != VK_NULL_HANDLE) g_vk.destroyBuffer(g_vk.device, buffer, nullptr);
++            logf("WDB tap: tap buffer creation failed (VkResult %d)", result);
++            return fail("no tap buffer");
++        }
++        tapBuffer = buffer; // lives as long as the device (never freed: 256 bytes)
++        tapDevice = g_vk.device;
++    }
++    UINT64 mh = 0, mo = 0, dh = 0, dOff = 0;
++    VkFormat mf = VK_FORMAT_UNDEFINED, df = VK_FORMAT_UNDEFINED;
++    VkImageLayout ml = VK_IMAGE_LAYOUT_GENERAL, dl = VK_IMAGE_LAYOUT_GENERAL;
++    D3D12_RESOURCE_DESC md, dd;
++    motion->GetDesc(&md);
++    depth->GetDesc(&dd);
++    if (FAILED(g_vk.interop->GetVulkanResourceInfo1(motion, &mh, &mo, &mf)) || mh == 0 ||
++        FAILED(g_vk.interop->GetVulkanResourceInfo1(depth, &dh, &dOff, &df)) || dh == 0 ||
++        (g_vk.interop->GetVulkanImageLayout(motion, D3D12_RESOURCE_STATE_COPY_SOURCE, &ml), false) ||
++        (g_vk.interop->GetVulkanImageLayout(depth, D3D12_RESOURCE_STATE_COPY_SOURCE, &dl), false))
++    {
++        static bool once = false;
++        if (!once) logf("WDB tap: motion/depth are not Vulkan images, skipping (frame %u)", frame);
++        once = true;
++        return;
++    }
++    if (md.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || dd.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
++        md.SampleDesc.Count != 1 || dd.SampleDesc.Count != 1 || p.mvBaseX >= md.Width || p.mvBaseY >= md.Height ||
++        p.depthBaseX >= dd.Width || p.depthBaseY >= dd.Height)
++        return; // this frame only
++    const bool depthFormat = df == VK_FORMAT_D16_UNORM || df == VK_FORMAT_D32_SFLOAT || df == VK_FORMAT_X8_D24_UNORM_PACK32 ||
++                             df == VK_FORMAT_D16_UNORM_S8_UINT || df == VK_FORMAT_D24_UNORM_S8_UINT ||
++                             df == VK_FORMAT_D32_SFLOAT_S8_UINT;
++    // DEPTH aspect only for a depth/stencil Vulkan format (a typeless R32 resource is viewed as a colour image).
++    const VkImageAspectFlags depthAspect = depthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
++
++    WdbMvTapMarker marker = {};
++    std::memcpy(marker.magic, WDB_MVTAP_MAGIC, 8);
++    marker.frame = frame;
++    marker.flags = (p.reset ? WDB_MVTAP_FLAG_RESET : 0u) | ((feature.flags & 0x8) ? WDB_MVTAP_FLAG_DEPTH_INVERTED : 0u) |
++                   ((feature.flags & 0x4) ? WDB_MVTAP_FLAG_MV_JITTERED : 0u);
++    marker.render_w = p.renderWidth;
++    marker.render_h = p.renderHeight;
++    marker.out_w = feature.outWidth;
++    marker.out_h = feature.outHeight;
++    marker.jitter_x = p.jitterX;
++    marker.jitter_y = p.jitterY;
++    marker.mv_scale_x = p.mvScaleX;
++    marker.mv_scale_y = p.mvScaleY;
++    marker.mv_x = p.mvBaseX;
++    marker.mv_y = p.mvBaseY;
++    marker.depth_x = p.depthBaseX;
++    marker.depth_y = p.depthBaseY;
++
++    // Same input states the other backends transition from (a wrong 'before' corrupts vkd3d's layout tracking).
++    const auto inputState = static_cast<D3D12_RESOURCE_STATES>(env_uint("D4R_SHIM_INPUT_STATE", 0x40));
++    const auto depthState = static_cast<D3D12_RESOURCE_STATES>(env_uint("D4R_SHIM_DEPTH_STATE", 0x40));
++    transition(list, motion, inputState, D3D12_RESOURCE_STATE_COPY_SOURCE);
++    transition(list, depth, depthState, D3D12_RESOURCE_STATE_COPY_SOURCE);
++    VkCommandBuffer cmd = VK_NULL_HANDLE;
++    const bool begun = SUCCEEDED(g_vk.interop->BeginVkCommandBufferInterop(list, &cmd)) && cmd != VK_NULL_HANDLE;
++    if (begun)
++    {
++        VkBufferImageCopy region = {};
++        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
++        region.imageExtent = {1, 1, 1};
++        g_vk.updateBuffer(cmd, tapBuffer, 0, sizeof(marker), &marker);
++        region.bufferOffset = 64;
++        region.imageOffset = {static_cast<int32_t>(p.mvBaseX), static_cast<int32_t>(p.mvBaseY), 0};
++        g_vk.copyImageToBuffer(cmd, reinterpret_cast<VkImage>(mh), ml, tapBuffer, 1, &region);
++        region.bufferOffset = 128;
++        region.imageSubresource.aspectMask = depthAspect;
++        region.imageOffset = {static_cast<int32_t>(p.depthBaseX), static_cast<int32_t>(p.depthBaseY), 0};
++        g_vk.copyImageToBuffer(cmd, reinterpret_cast<VkImage>(dh), dl, tapBuffer, 1, &region);
++        if (FAILED(g_vk.interop->EndVkCommandBufferInterop(list)))
++            logf("WDB tap: EndVkCommandBufferInterop failed (frame %u)", frame);
++    }
++    transition(list, motion, D3D12_RESOURCE_STATE_COPY_SOURCE, inputState);
++    transition(list, depth, D3D12_RESOURCE_STATE_COPY_SOURCE, depthState);
++    if (!begun)
++        return fail("BeginVkCommandBufferInterop failed");
++    if (!logged)
++    {
++        logged = true;
++        logf("WDB tap: active. motion %llux%u dxgi=%d vk=%d layout=%d base %u,%u; depth %llux%u dxgi=%d vk=%d layout=%d "
++             "aspect=%s base %u,%u; render %ux%u out %ux%u flags 0x%x",
++             md.Width, md.Height, md.Format, mf, ml, p.mvBaseX, p.mvBaseY, dd.Width, dd.Height, dd.Format, df, dl,
++             depthFormat ? "depth" : "color", p.depthBaseX, p.depthBaseY, p.renderWidth, p.renderHeight, marker.out_w,
++             marker.out_h, marker.flags);
++    }
++}
++// ---- end WDB motion-vector tap ----------------------------------------------------------------------------------
++
+ static NgxResult evaluate_unlocked(ID3D12GraphicsCommandList* list, const NgxHandle* handle, void* parameters);
+ 
+ static NgxResult evaluate(ID3D12GraphicsCommandList* list, const NgxHandle* handle, void* parameters)
+@@ -11135,6 +11310,8 @@ static NgxResult evaluate_unlocked(ID3D12GraphicsCommandList* list, const NgxHan
+         }
+     }
+ 
++    wdb_tap_record(list, *feature, depth, motion, p, frame); // before any backend consumes the frame; off unless D4R_WDB_TAP=1
++
+     // Backend = fsr: AMD's denoiser, then the internal Super Sampling feature; never NVIDIA's denoiser.
+     if (feature->fsr != nullptr)
+         return fsr_rr_evaluate(*feature, list, color, depth, motion, output, exposure, parameters, p, frame);

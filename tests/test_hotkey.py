@@ -40,6 +40,20 @@ class TestHotkey(unittest.TestCase):
         self.assertIn("background_alpha=1\n", M.generate([], background_alpha=1.7))
         self.assertNotIn("background_color", M.generate([]))
 
+    def test_extra_rows_after_sensors(self):
+        sens = [{"id": "a", "group": "GPU 0: x/Clocks", "label": "GPC (core) clock"}]
+        plain = M.generate(sens, osd_file="/tmp/o.txt")
+        self.assertEqual(plain.split("\n", 1)[1], M.generate(sens, osd_file="/tmp/o.txt", extra_rows=()).split("\n", 1)[1])
+        rows = [("Generated fps", "/tmp/meat3-fg-1/osd.txt", 1), ("Shown fps", "/tmp/meat3-fg-1/osd.txt", 2)]
+        txt = M.generate(sens, osd_file="/tmp/o.txt", extra_rows=rows)
+        lines = txt.splitlines()
+        i = lines.index("custom_text=GPU GPC clock")
+        self.assertEqual(lines[i + 1], "exec=" + M.exec_command(1, "/tmp/o.txt"))
+        self.assertEqual(lines[i + 2:i + 6], ["custom_text=Generated fps", "exec=" + M.exec_command(1, rows[0][1]),
+                                              "custom_text=Shown fps", "exec=" + M.exec_command(2, rows[1][1])])
+        self.assertEqual(len(lines), i + 6)
+        self.assertNotIn("Generated fps", plain)
+
     def test_short_labels_fit_mangohud(self):
         cases = {"GPU 0 GPC (core) clock": "GPU GPC clock", "GPU 0 Board power (real, x1.5 shunt)": "GPU Board power",
                  "GPU 0 Highest pin current": "GPU Max pin amps", "CPU Package power (RAPL)": "CPU Pkg power",
@@ -98,10 +112,18 @@ class TestOsdFiles(unittest.TestCase):
             self.assertTrue(D._safe_tmp_dir(p))                 # created, ours, 0755
             self.assertTrue(D._safe_tmp_dir(p))                 # already there: still fine
             os.chmod(p, 0o777)
-            self.assertFalse(D._safe_tmp_dir(p))                # writable by others: refuse
+            with mock.patch("builtins.print"):
+                self.assertTrue(D._safe_tmp_dir(p))             # writable by others: moved aside, a new one made
+            self.assertEqual(os.stat(p).st_mode & 0o777, 0o755)
+            self.assertEqual(len([n for n in os.listdir(d) if n.startswith("meat3.unsafe-")]), 1)
             os.rmdir(p)
-            os.symlink(d, p)
-            self.assertFalse(D._safe_tmp_dir(p))                # a symlink: refuse
+            target = os.path.join(d, "elsewhere")
+            os.mkdir(target)
+            os.symlink(target, p)
+            with mock.patch("builtins.print"):
+                self.assertTrue(D._safe_tmp_dir(p))             # a symlink: moved aside too, its target untouched
+            self.assertFalse(os.path.islink(p))
+            self.assertTrue(os.path.isdir(target))
 
     def test_values_written_even_when_osd_off(self):
         from meat3.daemon import meat3d as D

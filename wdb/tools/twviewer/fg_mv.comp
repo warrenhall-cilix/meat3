@@ -1,0 +1,66 @@
+#version 450
+// Frame generation with the game's motion vectors, replacing fg_luma / fg_me / fg_median / fg_refine (twmath.h mv_* are the reference).
+// Input (binding 0): the game's motion image, render-sized, one vector per pixel of the CURRENT frame, texel * mv_scale = render pixels,
+// previous position = current + motion. Output (binding 7): the per-pixel field fg_warp.comp mode 3 reads: int2 per OUTPUT pixel, the
+// displacement prev -> cur in output pixels (v = -(texel * mv_scale) * out/render, pc.ax/ay carry the factor and the --mv-sign), the
+// same meaning as fg_refine's output.
+// One workgroup per blk x blk block of output pixels (blk 8). Without depth the vector of the nearest surface cannot be told, so the
+// block takes the LARGEST-MAGNITUDE vector among the render texels its footprint covers (+1 texel margin): a moving foreground object
+// then wins over the static background it covers, which is what a warp needs to carry the object's edge; the price is that background
+// next to a moving object within the block moves with it (a halo of at most a block). Anchoring: the field is the current frame's, used
+// unchanged at the output position of every generated frame (an error of (1-t)*|v| pixels at motion edges; ME's field is the previous
+// frame's, the same kind of approximation).
+// Binding 3 (stats), per frame: [0] sum of |v|*16, [1] the block count, [2] and [3] the signed sums of v.x*16 and v.y*16 over the
+// blocks of the central quarter of the picture (two's complement in a uint): there a turn of the camera moves every block by nearly
+// the same amount (focal * angle), which is what the viewer's warp calibration reads (twmath.h WarpCal).
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) uniform sampler2D mvTex;
+layout(set = 0, binding = 3) buffer ST { uint st[]; };
+layout(set = 0, binding = 7) writeonly buffer VF { int vf[]; };
+layout(push_constant) uniform PC { int mode, w, h, hw, hh, bw, bh, curB, blk, rad; float t; int rw, rh; float ax, ay; } pc;
+shared uint best;
+shared ivec2 chosen;
+vec2 vec_at(int idx, ivec2 r0, int nx) {
+    vec2 m = texelFetch(mvTex, r0 + ivec2(idx % nx, idx / nx), 0).xy;
+    vec2 v = m * vec2(pc.ax, pc.ay);
+    return (any(isnan(v)) || any(isinf(v))) ? vec2(0.0) : v;
+}
+void main() {
+    uint t = gl_LocalInvocationIndex;
+    ivec2 b = ivec2(gl_WorkGroupID.xy);
+    ivec2 x0 = b * pc.blk;
+    ivec2 x1 = min(x0 + pc.blk, ivec2(pc.w, pc.h));
+    ivec2 r0, r1;
+    r0.x = clamp(x0.x * pc.rw / pc.w - 1, 0, pc.rw - 1);
+    r0.y = clamp(x0.y * pc.rh / pc.h - 1, 0, pc.rh - 1);
+    r1.x = clamp((x1.x * pc.rw + pc.w - 1) / pc.w + 1, r0.x + 1, pc.rw);
+    r1.y = clamp((x1.y * pc.rh + pc.h - 1) / pc.h + 1, r0.y + 1, pc.rh);
+    int nx = min(r1.x - r0.x, 64), ny = min(r1.y - r0.y, 64);
+    if (t == 0u) best = 0u;
+    barrier();
+    for (int idx = int(t); idx < nx * ny; idx += 64) {
+        vec2 v = vec_at(idx, r0, nx);
+        uint q = uint(min(dot(v, v) * 16.0, 1048575.0));
+        atomicMax(best, (q << 12) | uint(idx));
+    }
+    barrier();
+    if (t == 0u) {
+        vec2 v = vec_at(int(best & 4095u), r0, nx);
+        chosen = ivec2(floor(clamp(v, vec2(-511.0), vec2(511.0)) + 0.5));
+        atomicAdd(st[0], uint(length(v) * 16.0));
+        atomicAdd(st[1], 1u);
+        if (x0.x * 8 >= pc.w * 3 && x0.x * 8 < pc.w * 5 && x0.y * 8 >= pc.h * 3 && x0.y * 8 < pc.h * 5) {
+            atomicAdd(st[2], uint(int(floor(v.x * 16.0 + 0.5))));
+            atomicAdd(st[3], uint(int(floor(v.y * 16.0 + 0.5))));
+        }
+    }
+    barrier();
+    for (int i = int(t); i < pc.blk * pc.blk; i += 64) {
+        ivec2 p = x0 + ivec2(i % pc.blk, i / pc.blk);
+        if (p.x < x1.x && p.y < x1.y) {
+            int o = (p.y * pc.w + p.x) * 2;
+            vf[o] = chosen.x;
+            vf[o + 1] = chosen.y;
+        }
+    }
+}

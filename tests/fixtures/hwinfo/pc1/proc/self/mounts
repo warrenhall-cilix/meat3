@@ -1,0 +1,4 @@
+/dev/nvme0n1p2 / ext4 rw,relatime,discard 0 0
+/dev/nvme0n1p1 /boot vfat rw,relatime,fmask=0022 0 0
+/dev/sda1 /run/media/user/Games ext4 rw,nosuid,nodev 0 0
+tmpfs /tmp tmpfs rw 0 0

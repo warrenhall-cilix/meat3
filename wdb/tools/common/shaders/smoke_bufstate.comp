@@ -1,0 +1,11 @@
+#version 450
+// wdb_smoke afr_bufstate (ruling 60, docs/AFR.md 5.4): advances a small state buffer in device-local memory by one step per frame,
+// as a GPU simulation does: v[0] counts the steps, v[1] is a 32-bit linear congruential sequence (v * 5 + 3). The host knows
+// every step, so the frame that shows the state can be checked exactly.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer State { uint v[4]; } s;
+
+void main() {
+    s.v[0] = s.v[0] + 1u;
+    s.v[1] = s.v[1] * 5u + 3u;
+}

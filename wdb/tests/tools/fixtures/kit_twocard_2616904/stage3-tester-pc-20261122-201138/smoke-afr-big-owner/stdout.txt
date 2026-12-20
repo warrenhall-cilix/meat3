@@ -1,0 +1,9 @@
+SMOKE_EXTENT scenario=afr_fullsize surface_kind=xcb requested=2560x1440 window=2560x1440 surface=2560x1440 match=1
+AFR_FULLSIZE extent=2560x1440 bytes_per_frame=14745600 frames=120
+SMOKE scenario=afr_fullsize result=pass reason=- dur_ms=1929 val_errors=0
+SMOKE_EXTENT scenario=afr_gpuload surface_kind=xcb requested=2560x1440 window=2560x1440 surface=2560x1440 match=1
+AFR_FULLSIZE extent=2560x1440 bytes_per_frame=14745600 frames=120
+SMOKE scenario=afr_gpuload result=pass reason=- dur_ms=743 val_errors=0
+SMOKE_EXTENT scenario=afr_gamelike surface_kind=xcb requested=2560x1440 window=2560x1440 surface=2560x1440 match=1
+SMOKE scenario=afr_gamelike result=pass reason=- dur_ms=964 val_errors=0
+SMOKE_RESULT pass=3 fail=0 skip=0

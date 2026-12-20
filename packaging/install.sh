@@ -7,18 +7,25 @@
 #   --web       also run the read-only web UI (port 8733) as a service
 #   --headless  server without a desktop: skip Qt and MangoHud (use meat3-tui or --web); remembered
 #   --desktop   undo an earlier --headless
+#   --baconator     build and install the Wendy's Double Baconator Vulkan layer (container build, else the release kit,
+#                   else a native build); without either flag it is installed when two or more discrete AMD GPUs are present
+#                   or when it is already installed, so updates keep it
+#   --no-baconator  neither install nor update the layer (an installed one is left alone; --uninstall removes it)
 set -euo pipefail
 if [[ $EUID -eq 0 ]] && ! command -v sudo >/dev/null; then sudo() { "$@"; }; fi   # e.g. Proxmox as root
 PREFIX=/opt/meat3
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-USER_NAME="${SUDO_USER:-$USER}"
+USER_NAME="${SUDO_USER:-${USER:-$(id -un)}}"
+# shellcheck source=packaging/baconator.sh
+. "$SRC/packaging/baconator.sh"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
     for u in meat3-web.service meat3d.service; do      # one at a time: a missing unit fails the whole call
         sudo systemctl disable --now "$u" 2>/dev/null || true
     done
     sudo rm -rf "$PREFIX" /etc/systemd/system/meat3d.service /etc/systemd/system/meat3-web.service /usr/local/bin/meat3-web /usr/local/bin/meat3 /usr/local/bin/meat3d /usr/local/bin/meat3-cotune /usr/local/bin/meat3-tui \
-        /usr/local/bin/meat3-gputune /usr/local/bin/meat3-skutable /usr/local/bin/meat3-smufw /usr/local/bin/meat3-fasttiming /usr/local/bin/meat3-stress /usr/local/bin/meat3-bin /usr/share/applications/meat3.desktop /etc/modules-load.d/meat3-smu.conf
+        /usr/local/bin/meat3-gputune /usr/local/bin/meat3-skutable /usr/local/bin/meat3-smufw /usr/local/bin/meat3-fasttiming /usr/local/bin/meat3-stress /usr/local/bin/meat3-bin /usr/local/bin/meat3-baconator /usr/local/bin/meat3-fg /usr/share/applications/meat3.desktop /etc/modules-load.d/meat3-smu.conf /etc/tmpfiles.d/meat3.conf
+    bcn_uninstall
     if command -v dkms >/dev/null && dkms status meat3_smu 2>/dev/null | grep -q meat3_smu; then
         sudo dkms remove meat3_smu/0.1 --all || true
     fi
@@ -37,6 +44,13 @@ done
 DESKTOP=1
 [[ " $* " == *" --headless "* || -f "$PREFIX/HEADLESS" ]] && DESKTOP=0   # remembered for updates
 [[ " $* " == *" --desktop "* ]] && DESKTOP=1
+WANT_BCN=auto
+[[ " $* " == *" --baconator "* ]] && WANT_BCN=1
+[[ " $* " == *" --no-baconator "* ]] && WANT_BCN=0
+# A layer or kit given in MEAT3_BCN_KIT / MEAT3_BCN_SO that cannot be used stops the install before anything is changed.
+bcn_preflight "$WANT_BCN" || exit 1
+NO_DEPS=0
+[[ " $* " == *" --no-deps "* ]] && NO_DEPS=1
 WANT_WEB=0
 [[ " $* " == *" --web "* ]] && WANT_WEB=1
 
@@ -76,6 +90,7 @@ if [[ $DESKTOP == 0 ]]; then sudo touch "$PREFIX/HEADLESS"; fi
 # run git as the checkout's owner: as root (the update button) describe --dirty rewrites .git/index root-owned
 GIT=(git -C "$SRC")
 SRC_OWNER="$(stat -c %U "$SRC")"
+OWNER="$SRC_OWNER"                              # for packaging/baconator.sh
 [[ $EUID -eq 0 && "$SRC_OWNER" != root ]] && GIT=(runuser -u "$SRC_OWNER" -- git -C "$SRC")
 VER="$("${GIT[@]}" describe --always --dirty 2>/dev/null || echo unknown)"
 echo "$VER" | sudo tee "$PREFIX/VERSION" >/dev/null
@@ -128,8 +143,16 @@ sudo tee /usr/local/bin/meat3-bin >/dev/null <<EOF
 #!/bin/sh
 cd $PREFIX && exec /usr/bin/python3 -m meat3.cpubin "\$@"
 EOF
+sudo tee /usr/local/bin/meat3-baconator >/dev/null <<EOF
+#!/bin/sh
+cd $PREFIX && exec /usr/bin/python3 -m meat3.baconator "\$@"
+EOF
+sudo tee /usr/local/bin/meat3-fg >/dev/null <<EOF
+#!/bin/sh
+MEAT3_CWD="\$PWD"; export MEAT3_CWD; cd $PREFIX && exec /usr/bin/python3 -m meat3.framegen "\$@"
+EOF
 sudo chmod 755 /usr/local/bin/meat3-web /usr/local/bin/meat3 /usr/local/bin/meat3d /usr/local/bin/meat3-cotune /usr/local/bin/meat3-tui \
-    /usr/local/bin/meat3-gputune /usr/local/bin/meat3-skutable /usr/local/bin/meat3-smufw /usr/local/bin/meat3-fasttiming /usr/local/bin/meat3-stress /usr/local/bin/meat3-bin
+    /usr/local/bin/meat3-gputune /usr/local/bin/meat3-skutable /usr/local/bin/meat3-smufw /usr/local/bin/meat3-fasttiming /usr/local/bin/meat3-stress /usr/local/bin/meat3-bin /usr/local/bin/meat3-baconator /usr/local/bin/meat3-fg
 
 echo "== group 'meat3' (allowed to apply overclocks / change OSD)"
 getent group meat3 >/dev/null || sudo groupadd --system meat3
@@ -139,13 +162,14 @@ sudo mkdir -p /etc/meat3
 [[ -f /etc/meat3/config.json ]] || sudo cp "$SRC/packaging/config.default.json" /etc/meat3/config.json
 
 echo "== kernel modules for sensors (loaded at boot)"
+sudo mkdir -p /etc/modules-load.d /etc/tmpfiles.d /etc/systemd/system   # minimal images lack some (kept by --uninstall, like any system directory)
 MODS=""
 for m in i2c-dev msr amd_uncore ryzen_smu it87 nct6775 nct6683 drivetemp; do
-    modinfo "$m" >/dev/null 2>&1 && MODS="$MODS$m\n"
+    modinfo "$m" >/dev/null 2>&1 && MODS="$MODS$m"$'\n'
 done
-printf "$MODS" | sudo tee /etc/modules-load.d/meat3.conf >/dev/null
-modinfo it87 >/dev/null 2>&1 && echo "options it87 ignore_resource_conflict=1" | sudo tee /etc/modprobe.d/meat3-it87.conf >/dev/null
-for m in $(printf "$MODS"); do sudo modprobe "$m" 2>/dev/null || true; done
+printf '%s' "$MODS" | sudo tee /etc/modules-load.d/meat3.conf >/dev/null
+modinfo it87 >/dev/null 2>&1 && sudo mkdir -p /etc/modprobe.d && echo "options it87 ignore_resource_conflict=1" | sudo tee /etc/modprobe.d/meat3-it87.conf >/dev/null
+for m in $MODS; do sudo modprobe "$m" 2>/dev/null || true; done
 
 if [[ $WANT_KMOD == 1 ]]; then
     echo "== meat3_smu kernel module (RDNA4 hidden firmware metrics, read-only)"
@@ -166,9 +190,18 @@ if [[ $WANT_KMOD == 1 ]]; then
     fi
 fi
 
+# The layer is optional and slow to build: a failure is reported and the install carries on (exit status 1 at the
+# very end only when --baconator was given). Done before the daemon restarts so that it sees the layer at start.
+BCN_RC=0
+bcn_install "$WANT_BCN" || BCN_RC=$?
+
+# /tmp/meat3 made by root at every boot and never aged (see the file); meat3d also moves aside one it did not make
+sudo install -m644 "$SRC/packaging/meat3.tmpfiles" /etc/tmpfiles.d/meat3.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/meat3.conf 2>/dev/null || true
 sudo cp "$SRC/packaging/meat3d.service" /etc/systemd/system/meat3d.service
 sudo cp "$SRC/packaging/meat3-web.service" /etc/systemd/system/meat3-web.service
 if [[ $DESKTOP == 1 ]]; then
+    sudo mkdir -p /usr/share/applications
     sudo cp "$SRC/packaging/meat3.desktop" /usr/share/applications/meat3.desktop
 else
     sudo rm -f /usr/share/applications/meat3.desktop
@@ -198,3 +231,5 @@ if systemctl is-enabled --quiet meat3-web.service 2>/dev/null; then
 fi
 echo "Done. Log out and back in once (group membership), then run: meat3"
 echo "OSD hotkey: Right Ctrl + F12. In-game overlay: see README (MangoHud)."
+if bcn_installed; then echo "Wendy's Double Baconator: installed. Launch options: meat3-baconator launch  (docs/baconator.md)"; fi
+exit "$BCN_RC"

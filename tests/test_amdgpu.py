@@ -674,7 +674,7 @@ class TestRdna4Extras(TreeCase):
         self.assertEqual(ss["amdgpu0.fm.clk.gfx_target"].value, 3010)
 
     def test_gfx_current_unwrap_real_9070xt(self):
-        """Liam's ASUS RX 9070 XT: raw AvgCurrent mA, AvgVoltage mV, TotalBoardPower W."""
+        """The tester's ASUS RX 9070 XT: raw AvgCurrent mA, AvgVoltage mV, TotalBoardPower W."""
         from meat3.backends import amdgpu_smu14_full as F
         mv_idle = dict(zip(F.SVI_PLANES, (619, 888, 849, 1350)))
         ma, k = F.unwrap_gfx_ma(dict(zip(F.SVI_PLANES, (3150, 6725, 14012, 9206))), mv_idle, 50)

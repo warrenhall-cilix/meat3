@@ -1,0 +1,4 @@
+# meat3: the directory games read the in-game OSD values and the Wendy's Double Baconator settings from
+# (/tmp is shared with Steam's game container, /run is not). Made at boot, before any user can log in and make it
+# first, and never aged: whoever owns it decides what every user's game reads.
+d /tmp/meat3 0755 root root -

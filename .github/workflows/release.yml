@@ -1,5 +1,7 @@
 # On every v* tag: build the Arch package, publish it as a GitHub release asset and refresh the pacman
-# repository on the gh-pages branch (https://warrenhall-cilix.github.io/meat3/arch/).
+# repository on the gh-pages branch (https://warrenhall-cilix.github.io/meat3/arch/). The Wendy's Double Baconator
+# Vulkan layer (wdb/) is built first, in the Steam Runtime sniper container, and goes into the package and onto the
+# release as a kit tarball (which packaging/install.sh downloads when a machine has no docker or podman).
 name: release
 on:
   push:
@@ -8,7 +10,27 @@ permissions:
   contents: write
   pages: write
 jobs:
+  layer:
+    runs-on: ubuntu-latest
+    # A broken layer build must not stop a meat3 release: the package is then built without the layer.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: build in the sniper container (runs check-abi.sh inside)
+        run: WDB_VERSION="$GITHUB_REF_NAME" wdb/scripts/build-sniper.sh
+      - name: check the ABI of the library that is shipped
+        run: wdb/scripts/check-abi.sh wdb/build-sniper/libVkLayer_wdb_afr.so
+      - name: collect the kit and the library
+        run: |
+          mkdir -p layer-out
+          cp "wdb/dist/wdb-$GITHUB_REF_NAME-x86_64.tar.gz" layer-out/
+          cp wdb/build-sniper/libVkLayer_wdb_afr.so layer-out/
+          cd layer-out && sha256sum "wdb-$GITHUB_REF_NAME-x86_64.tar.gz" > "wdb-$GITHUB_REF_NAME-x86_64.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with: {name: wdb-layer, path: layer-out/*}
   arch:
+    needs: layer
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
@@ -17,23 +39,43 @@ jobs:
       - run: pacman -Syu --noconfirm git python sudo
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
+      - name: layer from the sniper build (the package is built without it when this is missing)
+        id: layer
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with: {name: wdb-layer, path: layer-out}
+      - name: put the layer where the PKGBUILD looks for it
+        if: steps.layer.outcome == 'success'
+        run: |
+          mkdir -p wdb/build-sniper
+          cp layer-out/libVkLayer_wdb_afr.so wdb/build-sniper/
+      - name: warn when the release has no layer
+        if: steps.layer.outcome != 'success'
+        run: echo "::warning::wdb layer build failed or is missing; the package and the release carry no layer"
+      - name: unprivileged build user (makepkg refuses root; the updater tests assume a checkout owned by the user who runs them)
+        run: useradd -m build && chown -R build "$GITHUB_WORKSPACE"
       - name: tests
-        run: python -m unittest discover -s tests -p 'test_*.py'
+        run: sudo -u build python -m unittest discover -s tests -p 'test_*.py'
       - name: build package
         run: |
-          useradd -m build && chown -R build "$GITHUB_WORKSPACE"
           cd packaging/arch
           sudo -u build makepkg -f --noconfirm
-          ls -la *.pkg.tar.zst
+          ls -la ./*.pkg.tar.zst
       - name: fetch current repository
         run: |
-          git fetch origin gh-pages:gh-pages || true
+          # the checkout belongs to the build user (chown above); root's git refuses it without this
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p repo
-          git --work-tree=repo checkout gh-pages -- arch 2>/dev/null || mkdir -p repo/arch
+          if git fetch origin gh-pages:gh-pages; then
+            git --work-tree=repo checkout gh-pages -- arch
+          else
+            echo "no gh-pages branch yet: starting a new repository"
+            mkdir -p repo/arch
+          fi
       - name: add package to the repository
         run: |
           cp packaging/arch/*.pkg.tar.zst repo/arch/
-          cd repo/arch && repo-add -R meat3.db.tar.gz *.pkg.tar.zst
+          cd repo/arch && repo-add -R meat3.db.tar.gz ./*.pkg.tar.zst
           ls -la
       - name: publish repository (gh-pages)
         uses: peaceiris/actions-gh-pages@v4
@@ -44,5 +86,8 @@ jobs:
       - name: GitHub release with the package attached
         uses: softprops/action-gh-release@v2
         with:
-          files: packaging/arch/*.pkg.tar.zst
+          files: |
+            packaging/arch/*.pkg.tar.zst
+            layer-out/wdb-*.tar.gz
+            layer-out/wdb-*.tar.gz.sha256
           generate_release_notes: true

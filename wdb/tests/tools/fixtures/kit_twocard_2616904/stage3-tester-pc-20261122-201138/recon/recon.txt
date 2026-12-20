@@ -1,0 +1,71 @@
+===== gpus (lspci -nnk) =====
+$ lspci -nn
+00:00.0 Host bridge [0600]: Advanced Micro Devices, Inc. [AMD] Raphael/Granite Ridge Root Complex [1022:14d8]
+00:00.2 IOMMU [0806]: Advanced Micro Devices, Inc. [AMD] Raphael/Granite Ridge IOMMU [1022:14d9]
+03:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] [1002:7550] (rev c0)
+07:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] [1002:7550] (rev c0)
+77:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Granite Ridge [Radeon 610M] [1002:13c0] (rev cb)
+03:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] [1002:7550] (rev c0)
+07:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] [1002:7550] (rev c0)
+===== sysfs PCI display devices and their upstream bridges =====
+--- 0000:03:00.0  vendor=0x1002 device=0x7550 class=0x030000
+  boot_vga: 1
+  current_link_speed: 32.0 GT/s PCIe
+  max_link_speed: 32.0 GT/s PCIe
+  current_link_width: 16
+  max_link_width: 16
+  numa_node: -1
+  iommu_group/type: identity
+  d3cold_allowed: 1
+  driver: amdgpu
+  iommu_group: 17
+  path: /sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0/0000:03:00.0
+  resource: start=0x000000f800000000 end=0x000000fbffffffff size=16384MiB flags=0x000000000014220c
+  resource: start=0x000000fc00000000 end=0x000000fc0fffffff size=256MiB flags=0x000000000014220c
+  resource: start=0x000000000000f000 end=0x000000000000f0ff size=0MiB flags=0x0000000000040101
+  resource: start=0x00000000de000000 end=0x00000000de07ffff size=0MiB flags=0x0000000000040200
+  resource: start=0x00000000de080000 end=0x00000000de09ffff size=0MiB flags=0x0000000000046200
+  upstream chain (bridge: link speed/width current/max):
+    0000:02:00.0  class=0x060400 32.0 GT/s PCIe x16 / 32.0 GT/s PCIe x16
+    0000:01:00.0  class=0x060400 32.0 GT/s PCIe x8 / 32.0 GT/s PCIe x16
+    0000:00:01.1  class=0x060400 32.0 GT/s PCIe x8 / 32.0 GT/s PCIe x8
+--- 0000:07:00.0  vendor=0x1002 device=0x7550 class=0x030000
+  boot_vga: 0
+  current_link_speed: 32.0 GT/s PCIe
+  max_link_speed: 32.0 GT/s PCIe
+  current_link_width: 16
+  max_link_width: 16
+  numa_node: -1
+  iommu_group/type: identity
+  d3cold_allowed: 1
+  driver: amdgpu
+  iommu_group: 22
+  path: /sys/devices/pci0000:00/0000:00:01.3/0000:05:00.0/0000:06:00.0/0000:07:00.0
+  resource: start=0x000000f000000000 end=0x000000f3ffffffff size=16384MiB flags=0x000000000014220c
+  resource: start=0x000000f400000000 end=0x000000f40fffffff size=256MiB flags=0x000000000014220c
+  resource: start=0x000000000000e000 end=0x000000000000e0ff size=0MiB flags=0x0000000000040101
+  resource: start=0x00000000dde00000 end=0x00000000dde7ffff size=0MiB flags=0x0000000000040200
+  resource: start=0x00000000dde80000 end=0x00000000dde9ffff size=0MiB flags=0x0000000000046200
+  upstream chain (bridge: link speed/width current/max):
+    0000:06:00.0  class=0x060400 32.0 GT/s PCIe x16 / 32.0 GT/s PCIe x16
+    0000:05:00.0  class=0x060400 2.5 GT/s PCIe x8 / 32.0 GT/s PCIe x16
+    0000:00:01.3  class=0x060400 2.5 GT/s PCIe x8 / 32.0 GT/s PCIe x8
+--- 0000:77:00.0  vendor=0x1002 device=0x13c0 class=0x030000
+  boot_vga: 0
+  current_link_speed: 16.0 GT/s PCIe
+  max_link_speed: 16.0 GT/s PCIe
+  current_link_width: 16
+  max_link_width: 16
+  numa_node: -1
+  iommu_group/type: identity
+  d3cold_allowed: 1
+  driver: amdgpu
+  iommu_group: 39
+  path: /sys/devices/pci0000:00/0000:00:08.1/0000:77:00.0
+  resource: start=0x000000fc20000000 end=0x000000fc2fffffff size=256MiB flags=0x000000000014220c
+  resource: start=0x00000000dd800000 end=0x00000000dd9fffff size=2MiB flags=0x000000000014220c
+  resource: start=0x000000000000d000 end=0x000000000000d0ff size=0MiB flags=0x0000000000040101
+  resource: start=0x00000000ddd00000 end=0x00000000ddd7ffff size=0MiB flags=0x0000000000040200
+  upstream chain (bridge: link speed/width current/max):
+    0000:00:08.1  class=0x060400 16.0 GT/s PCIe x16 / 16.0 GT/s PCIe x16
+

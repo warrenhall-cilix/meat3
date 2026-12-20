@@ -1,0 +1,61 @@
+kernel: 7.2.9-1-MANJARO   cmdline: BOOT_IMAGE=/boot/vmlinuz-7.2-x86_64 root=UUID=689975af-fbb9-4da6-81e2-e04cc96db4e4 rw quiet apparmor=1 security=apparmor resume=UUID=24f81326-2130-4c7d-9592-cdc3d4f5d38e udev.log_priority=3 amdgpu.ppfeaturemask=0xffffffff acpi_enforce_resources=lax
+session: wayland display=wayland:wayland-0 x11::0
+vulkaninfo --summary (driver and device lines):
+  GPU0:
+  	apiVersion         = 1.4.354
+  	deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+  	deviceName         = AMD Radeon RX 9070 XT (RADV GFX1201)
+  	driverName         = radv
+  	driverInfo         = Mesa 26.2.4-arch1.1
+  GPU1:
+  	apiVersion         = 1.4.354
+  	deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+  	deviceName         = AMD Radeon RX 9070 XT (RADV GFX1201)
+  	driverName         = radv
+  	driverInfo         = Mesa 26.2.4-arch1.1
+  GPU2:
+  	apiVersion         = 1.4.354
+  	deviceType         = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+  	deviceName         = AMD Ryzen 7 9800X3D 8-Core Processor (RADV RAPHAEL_MENDOCINO)
+  	driverName         = radv
+  	driverInfo         = Mesa 26.2.4-arch1.1
+  package: mesa 1:26.2.4-1
+
+kernel configuration relevant to peer-to-peer DMA between the cards:
+  CONFIG_PCI_P2PDMA=y
+  
+  CONFIG_HSA_AMD_P2P=y
+  CONFIG_ZONE_DEVICE=y
+  CONFIG_DRM_AMDGPU=m
+  CONFIG_IOMMU_DEFAULT_PASSTHROUGH is not set
+  CONFIG_AMD_IOMMU=y
+  IOMMU: ivhd0 (empty = none); cmdline has iommu=
+
+GPU display devices (sysfs, AMD / NVIDIA / Intel; the iGPU is listed for completeness and never used):
+A  0000:03:00.0  discrete (by bridge)  id 1002:7550  driver=amdgpu  boot_vga=1  numa=-1  iommu_group=17
+    VRAM 16304 MiB, CPU-visible 16304 MiB, BAR0 16384 MiB (ReBAR: on)
+    link now 32.0 GT/s x16 (max 32.0 GT/s x16); connected connectors: 3
+    bridge 0000:02:00.0 1002:1479 class 0x060400 link 32.0 GT/s x16 (max 32.0 GT/s x16)
+    bridge 0000:01:00.0 1002:1478 class 0x060400 link 32.0 GT/s x8 (max 32.0 GT/s x16)
+    bridge 0000:00:01.1 1022:14db class 0x060400 link 32.0 GT/s x8 (max 32.0 GT/s x8)
+    lanes: cpu (1 bridge(s) other than the card's own switch above it)
+    SLOT link (port 0000:00:01.1, the card's own endpoint link is internal to its switch): 32.0 GT/s x8 (max 32.0 GT/s x8)
+        power: control=auto runtime_status=active autosuspend_delay_ms=5000 power_state=D0 pp_dpm_pcie=0: 2.5GT/s, x8 250Mhz  1: 16.0GT/s, x8 616Mhz  2: 32.0GT/s, x8 1143Mhz * 
+B  0000:07:00.0  discrete (by bridge)  id 1002:7550  driver=amdgpu  boot_vga=0  numa=-1  iommu_group=22
+    VRAM 16304 MiB, CPU-visible 16304 MiB, BAR0 16384 MiB (ReBAR: on)
+    link now 32.0 GT/s x16 (max 32.0 GT/s x16); connected connectors: 0
+    bridge 0000:06:00.0 1002:1479 class 0x060400 link 32.0 GT/s x16 (max 32.0 GT/s x16)
+    bridge 0000:05:00.0 1002:1478 class 0x060400 link 32.0 GT/s x8 (max 32.0 GT/s x16)
+    bridge 0000:00:01.3 1022:14db class 0x060400 link 32.0 GT/s x8 (max 32.0 GT/s x8)
+    lanes: cpu (1 bridge(s) other than the card's own switch above it)
+    SLOT link (port 0000:00:01.3, the card's own endpoint link is internal to its switch): 32.0 GT/s x8 (max 32.0 GT/s x8)
+        power: control=auto runtime_status=active autosuspend_delay_ms=5000 power_state=D0 pp_dpm_pcie=0: 2.5GT/s, x8 250Mhz  1: 16.0GT/s, x8 616Mhz  2: 32.0GT/s, x8 1143Mhz * 
+iGPU  0000:77:00.0  integrated (by bridge)  id 1002:13c0  driver=amdgpu  boot_vga=0  numa=-1  iommu_group=39
+    VRAM 2048 MiB, CPU-visible 2048 MiB, BAR0 256 MiB (ReBAR: off or unknown)
+    link now 16.0 GT/s x16 (max 16.0 GT/s x16); connected connectors: 0
+    bridge 0000:00:08.1 1022:14dd class 0x060400 link 16.0 GT/s x16 (max 16.0 GT/s x16)
+    lanes: cpu (1 bridge(s) other than the card's own switch above it)
+    SLOT link (port 0000:00:08.1, the card's own endpoint link is internal to its switch): 16.0 GT/s x16 (max 16.0 GT/s x16)
+
+idle links read low (2.5 or 8 GT/s) on a card that is not busy; the kit re-reads them while p2p_bench and the AFR steps run.
+which card drives the displays: 0000:03:00.0 (3 connector(s)) 

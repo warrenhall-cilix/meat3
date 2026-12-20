@@ -1,0 +1,12 @@
+WDB_MODE=mirror
+# comment
+WDB_HUD = full # trailing
+WDB_RECON_FRAMES=10-20
+WDB_WAIT_LIMIT_MS=0x10
+bad line
+FOO=1
+WDB_PROCESS= a.exe , b ,
+ÿWDB_MODE=afr
+WDB_LOG_MAX_MB=-1
+WDB_X=1
+PATH=/bin

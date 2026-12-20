@@ -1,0 +1,18 @@
+# leading comment
+
+  version 1   # trailing comment
+image name="my rt" policy=transfer when=always
+image	name="quote\"d \\ back" sig=2d:* policy=replicate # tab separated
+image format=R16G16B16A16_SFLOAT extent=1707x960 policy=transfer
+image format=* extent=*x960x1 mips=1 layers=6 samples=1 policy=tolerate
+image usage_has=color_attachment,sampled,storage,transfer_src,transfer_dst,depth_stencil_attachment,input_attachment policy=discard
+image ord=* sig=3d:* policy=transfer
+image ord=12 policy=transfer when=written
+image recon=persistent policy=transfer
+image recon=unknown name=TAA* policy=replicate
+image recon=any policy=tolerate
+image name=a\b policy=discard
+default when=always policy=transfer
+recon sig=2d:R16G16B16A16_SFLOAT:2560x1440x1:m1:l1:s1:u0x8f:f0x0:t0 ord=0 name="TAA_History" bytes=29491200 class=persistent
+recon sig=2d:* ord=* class=unknown
+recon class=transient ord=3 sig=1d:R8_UNORM:4x1x1:m1:l1:s1:u0x4:f0x0:t0

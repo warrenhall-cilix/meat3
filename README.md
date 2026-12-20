@@ -24,10 +24,15 @@ Hardware is detected at start-up. Nothing needs configuring before first use.
 | Motherboard | Super I/O fans, voltages and temperatures; DDR5 SPD temperatures | – |
 | Storage | NVMe temperatures, health and throughput; SATA temperature and SMART | – |
 | Network | Per-interface bandwidth, link speed, errors, Wi-Fi signal; TCP retransmits | – |
+| System information | HWiNFO-style System tab: PCI tree, SMBIOS memory modules, disk health, EDID, USB, kernel and firmware; read-only, identifiers hidden by default | – |
+| Two identical AMD GPUs | Experimental: Wendy's Double Baconator, alternate-frame rendering through a Vulkan layer, with per-game frame rates and handover statistics. Run so far on one RX 9070 XT with two devices on the card; no speed-up yet, games not yet supported ([status](docs/baconator.md#what-works-today)) | Layer settings, launch options |
 
 Developed and tested on:
 - an RTX 5080 with a Ryzen 7 9800X3D;
 - an RX 9070 XT (monitoring only).
+
+The Wendy's Double Baconator layer has been run on a real RX 9070 XT (two devices on the one card, 2026-11-17); the meat³
+side of that feature has so far been tested against a mock daemon only. See [docs/baconator.md](docs/baconator.md#what-works-today).
 
 Other hardware should work wherever the kernel exposes the data. What's covered in detail is in
 [docs/sensors.md](docs/sensors.md).
@@ -46,7 +51,9 @@ Log out and back in once (the installer adds you to the `meat3` group), then run
 
 For a server without a desktop: `./packaging/install.sh --headless --web`.
 
-Installer options, optional kernel modules, updating and uninstalling are covered in
+The installer also builds the Wendy's Double Baconator Vulkan layer on machines with two or more discrete AMD GPUs
+(`--baconator` / `--no-baconator` to decide yourself). Installer options, optional kernel modules, updating and
+uninstalling are covered in
 [docs/install.md](docs/install.md).
 
 ## Documentation
@@ -56,9 +63,11 @@ Installer options, optional kernel modules, updating and uninstalling are covere
 | [Install](docs/install.md) | Installer options, optional modules, updates, uninstall |
 | [Using meat³](docs/usage.md) | Desktop app, TUI, themes, graphs |
 | [Sensors](docs/sensors.md) | What is read on each device and where it comes from |
+| [System tab](docs/system.md) | Hardware information: PCI tree, memory modules, disks, displays, what is hidden, what needs root, `python3 -m meat3.hwinfo` |
 | [OSD](docs/osd.md) | Hotkey, desktop overlay, in-game display with MangoHud |
 | [Overclocking](docs/overclocking.md) | Controls, permissions, safety guards, stress-test button and `meat3-stress`, `meat3-cotune`, CPU binning with `meat3-bin` |
 | [RX 9070 / 9070 XT](docs/rdna4.md) | RDNA4 hidden metrics, VRM tools, `meat3-gputune`, `meat3-skutable` |
+| [Wendy's Double Baconator](docs/baconator.md) | Experimental two-GPU alternate-frame rendering: what it needs, installing, settings, starting a game, limits |
 | [Web UI and Prometheus](docs/web.md) | Read-only browser view, `/metrics`, Grafana dashboard |
 | [Configuration](docs/configuration.md) | Every key in `/etc/meat3/config.json` |
 | [Development](docs/development.md) | Layout, mock daemon, tests, writing a backend |

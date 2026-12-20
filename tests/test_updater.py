@@ -48,6 +48,17 @@ class TestUpdater(unittest.TestCase):
 
     def test_check_lists_new_commits(self):
         run = FakeRun(log="1c2d61d unwrap GFX current\n7fca1d8 VRM unreachable\n")
+        owner = None
+        if os.geteuid() == 0:
+            # as root the temporary checkout would be root's own, and git rightly runs as root: give it to an
+            # ordinary user so the runuser path is what is tested (found running the tests as root on Linux)
+            import pwd
+            try:
+                nobody = pwd.getpwnam("nobody")
+            except KeyError:
+                self.skipTest("no user nobody to own the checkout")
+            os.chown(self.src, nobody.pw_uid, nobody.pw_gid)
+            owner = "nobody"
         u = self.up(run)
         u.check(wait=True)
         st = u.status()
@@ -55,8 +66,8 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(st["commits"][0], "1c2d61d unwrap GFX current")
         fetch = next(c for c in run.calls if "fetch" in c)
         self.assertIn(self.src, fetch)
-        if os.geteuid() == 0:                       # git runs as the checkout's owner, never as root
-            self.assertEqual(fetch[0], "runuser")
+        if owner is not None:                       # git runs as the checkout's owner, never as root
+            self.assertEqual(fetch[:4], ["runuser", "-u", owner, "--"])
 
     def test_up_to_date_and_fetch_error(self):
         u = self.up(FakeRun(log=""))

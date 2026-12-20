@@ -10,6 +10,9 @@ reference for the real daemon's plumbing):
 * CPU:   AMD Ryzen 7 9800X3D
 * Board: ASUS ROG STRIX X870E-E GAMING WIFI (nct6799 hwmon)
 
+Wendy's Double Baconator (baconator_get / baconator_set) sees two RX 9070 XT next to the RTX 5080 and
+one running game in alternate-frame rendering whose counters advance with time.
+
 The load follows a slow "game session" pattern (idle -> load -> heavy) so min/max/avg,
 throttle flags and colour thresholds all get exercised. Controls change the simulation
 (core offset raises GPC clock, power limit caps board power, fan mode/speed, PBO ...).
@@ -837,6 +840,76 @@ class MockDaemon:
                           "hook": pinned},
                 "smufw_run": dict(x["run"], log=list(x["run"]["log"]))}
 
+    # -- Wendy's Double Baconator (in memory; validation and response body shared with meat3d)
+    BACONATOR_GPUS = [
+        {"pci": "0000:01:00.0", "name": "NVIDIA GeForce RTX 5080", "vendor": "0x10de", "device": "0x2c02",
+         "driver": "nvidia", "boot_vga": False, "integrated": False},
+        {"pci": "0000:03:00.0", "name": "AMD Radeon RX 9070 XT", "vendor": "0x1002", "device": "0x7550",
+         "driver": "amdgpu", "boot_vga": True, "integrated": False},
+        {"pci": "0000:07:00.0", "name": "AMD Radeon RX 9070 XT", "vendor": "0x1002", "device": "0x7550",
+         "driver": "amdgpu", "boot_vga": False, "integrated": False},
+    ]
+    BACONATOR_LAYER = {"installed": True, "library": "/usr/local/lib/meat3/wdb/libVkLayer_wdb_afr.so",
+                       "manifest": "/etc/vulkan/implicit_layer.d/VkLayer_wdb_afr.json", "version": "1"}
+
+    @property
+    def baconator(self) -> dict:
+        from . import baconator as bcn
+        x = self.__dict__.get("_baconator_state")
+        if x is None:
+            # the game "started" a little before the mock, so its counters are already running
+            x = {"settings": {**bcn.normalise({}), bcn.SWITCH_KEY: True}, "game_t0": time.time() - 95.0}
+            self.__dict__["_baconator_state"] = x
+        return x
+
+    def _baconator_game(self) -> dict:
+        """One simulated game in AFR: about 58 fps on each card, counters that advance with time."""
+        up = time.time() - self.baconator["game_t0"]
+        wob = math.sin(up / 7.0)
+        frame = int(up * 116.0)
+        return {"pid": 4242, "exe": "Cyberpunk2077.exe", "steam_appid": "1091620", "mode": "afr", "afr": "on",
+                "off_reason": "", "b_state": "healthy", "frame": frame, "fps_a": round(58.0 + 1.5 * wob, 1),
+                "fps_b": round(57.6 + 1.5 * wob, 1), "handovers": frame // 2, "handover_fail": 0,
+                "handover_ms_p50": round(1.8 + 0.2 * wob, 3), "handover_ms_p99": round(3.9 + 0.4 * wob, 3),
+                "skipped_pct": 47.5, "verify_mismatch": 0, "since_s": round(up, 1),
+                # Stage 2b statistics (AFR_STATS, AFR_PACE, AFR_LAT, AFR_RESULTS, AFR_DEP_TOTAL)
+                "depth": 2, "transport": "dmabuf", "pt": "on", "late_results": 0,
+                "queued_avg": round(1.4 + 0.2 * wob, 2), "mb_frame": 14.7, "mb_s": round(14.7 * 58.0 + 20 * wob, 2),
+                "both_pct": 3.2, "pace_hold_ms": round(2.1 + 0.4 * wob, 3), "pace_uneven_pct": round(9.0 + 3 * wob, 1),
+                "pace_ft_ms_p50": 8.6, "pace_ft_ms_p99": round(14.2 + 1.5 * wob, 3),
+                "age_p50_ms": round(21.4 + 1.2 * wob, 3), "age_p99_ms": round(33.8 + 2.5 * wob, 3),
+                "age_render_ms": 11.2, "age_queue_ms": 4.1, "age_xfer_ms": 1.9, "age_hold_ms": 2.3, "age_other_ms": 0.6,
+                "age_added_ms": 7.9, "both_top": "query_other", "both_top_pct": 71.0, "dep_mb_frame": 38.5,
+                # wave 3 (AFR_PACE_INIT, AFR_PACE img_*, AFR_GATE, AFR_DEP_SYNC_TOTAL, MIRROR_GPU_SELECT, HUD_SOURCE)
+                "pace_policy": "image", "img_uneven_pct": round(11.0 + 4 * wob, 1), "gate_site": "token",
+                "gate_delayed_pct": round(23.0 + 5 * wob, 1), "sync_mb_frame": 3.686, "sync_ms_frame": round(0.45 + 0.05 * wob, 3),
+                "gpu_a_index": 0, "gpu_a_bdf": "0000:03:00.0", "gpu_a_name": "AMD Radeon RX 9070 XT",
+                "gpu_a_how": "only_discrete", "hud_nvml": "unavailable:no_device",
+                "live": "on" if self.baconator["settings"].get("enabled") else "off"}
+
+    def _baconator_body(self) -> dict:
+        from . import baconator as bcn
+        game = self._baconator_game()
+        game["profile"] = bcn.match_profile(bcn.normalise_profiles(self.baconator["settings"]),
+                                            ["/games/wine64-preloader", "C:\\Games\\" + game["exe"]])
+        return bcn.body(self.baconator["settings"], self.experimental["accepted"], True, self.BACONATOR_LAYER,
+                        self.BACONATOR_GPUS, [game], clocks=self._baconator_clocks())
+
+    def _baconator_clocks(self) -> dict:
+        """The clock hold as meat3d reports it (core/clockhold.py): held cards stay at 3050 MHz, the others droop."""
+        from . import baconator as bcn
+        from . import clockhold
+        s = self.baconator["settings"]
+        cards, _ = clockhold.wanted(s, self.BACONATOR_GPUS)
+        active = bool(bcn.switch_on(s) and s.get("hold_clocks"))
+        rows = []
+        for pci in clockhold.pair_cards(s, self.BACONATOR_GPUS):
+            held = pci in cards
+            rows.append({"pci": pci, "level": "high" if held else "auto", "held": held,
+                         "sclk_mhz": 3050.0 if held else 2540.0, "busy": 69,
+                         "note": "held at high (was auto)" if held else ""})
+        return {"active": active, "cards": rows, "line": clockhold.status_line(active, rows)}
+
     # -- protocol
     def handle(self, req: Any) -> dict:
         if not isinstance(req, dict):
@@ -845,6 +918,16 @@ class MockDaemon:
         if cmd == "hello":
             return {"ok": True, "version": PROTOCOL_VERSION, "host": socket.gethostname() + " (mock)",
                     "backends": [{"kind": b.kind, "name": b.name} for b in self.backends]}
+        if cmd == "hwinfo_get":                      # the System page: the fixture machine in $MEAT3_HWINFO_ROOT, else this one
+            from meat3 import hwinfo
+            sid = req.get("section")
+            if not isinstance(sid, str) or sid not in hwinfo.SECTION_IDS:
+                return {"ok": False, "msg": "unknown section"}
+            if not hasattr(self, "_hwinfo"):
+                root = os.environ.get("MEAT3_HWINFO_ROOT")
+                from meat3.hwinfo import readers
+                self._hwinfo = hwinfo.Cache((lambda: hwinfo.Ctx(root)) if root else readers.live_ctx)
+            return {"ok": True, "section": sid, "t": time.time(), "root": True, "tree": self._hwinfo.get(sid, req.get("refresh") is True)}
         if cmd == "snapshot":
             with self.lock:
                 sens = [dict(s) for s in self.sensors]
@@ -952,6 +1035,51 @@ class MockDaemon:
                         "log": [f"== mock {act}", "backing up smu_14_0_3.bin.zst", "regenerating initramfs: mkinitcpio -p linux"]}
             x["run_done_at"] = time.time() + 1.0
             return {"ok": True, "msg": f"{act} started"}
+        if cmd == "baconator_get":
+            return self._baconator_body()
+        if cmd == "baconator_set":
+            from . import baconator as bcn
+            if not self.experimental["accepted"]:
+                return {"ok": False, "msg": "accept the experimental-features notice first"}
+            try:
+                patch = bcn.validate(req.get("settings"), self.BACONATOR_GPUS)
+            except ValueError as e:
+                return {"ok": False, "msg": str(e)}
+            self.baconator["settings"].update(patch)
+            body = self._baconator_body()
+            body["msg"] = f"saved {', '.join(sorted(patch)) or 'nothing'}"
+            return body
+        if cmd == "baconator_profile_list":
+            from . import baconator as bcn
+            return {"ok": True, "profiles": bcn.normalise_profiles(self.baconator["settings"])}
+        if cmd == "baconator_switch":
+            from . import baconator as bcn
+            on = req.get("on")
+            if not isinstance(on, bool):
+                return {"ok": False, "msg": "on: expected true or false"}
+            if on and not self.experimental["accepted"]:
+                return {"ok": False, "msg": "accept the experimental-features notice first"}
+            self.baconator["settings"][bcn.SWITCH_KEY] = on
+            body = self._baconator_body()
+            body["msg"] = "Wendy's Double Baconator is " + ("On" if on else "Off")
+            return body
+        if cmd in ("baconator_profile_set", "baconator_profile_del"):
+            from . import baconator as bcn
+            if not self.experimental["accepted"]:
+                return {"ok": False, "msg": "accept the experimental-features notice first"}
+            profiles = bcn.normalise_profiles(self.baconator["settings"])
+            try:
+                key, prof = bcn.profile_command(req, profiles)
+            except ValueError as e:
+                return {"ok": False, "msg": str(e)}
+            if prof is None:
+                profiles.pop(key, None)
+            else:
+                profiles[key] = prof
+            self.baconator["settings"]["profiles"] = profiles
+            body = self._baconator_body()
+            body["msg"] = f"profile {key} {'saved' if prof is not None else 'removed'}"
+            return body
         if cmd == "update_status":
             return {"ok": True, "installed": "mock", "behind": 2, "checking": False, "running": False,
                     "commits": ["abc1234 mock change one", "def5678 mock change two"], "log": [],

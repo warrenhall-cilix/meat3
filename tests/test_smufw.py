@@ -69,7 +69,7 @@ class TestSmufw(unittest.TestCase):
         self.assertEqual(open(self.inst, "rb").read(), DIST)
 
     def test_zst_output_carries_content_size_for_the_kernel(self):
-        # Liam's 9070 XT, 2026-11-01: a .zst written from stdin had no frame content size and amdgpu failed
+        # The tester's 9070 XT, 2026-11-01: a .zst written from stdin had no frame content size and amdgpu failed
         # early_init with -22 at boot; the desktop came up on the basic framebuffer
         if not self.old_which("zstd"):
             self.skipTest("zstd not installed")
@@ -150,7 +150,7 @@ if __name__ == "__main__":
 
 
 class InitramfsPresets(unittest.TestCase):
-    """Liam's case: a stale linux60.preset (kernel removed) must not make the rebuild fail."""
+    """The tester's case: a stale linux60.preset (kernel removed) must not make the rebuild fail."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

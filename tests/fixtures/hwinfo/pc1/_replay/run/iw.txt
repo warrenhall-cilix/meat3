@@ -1,0 +1,6 @@
+Connected to 02:ee:dd:cc:bb:aa (on wlan0)
+	SSID: HomeNet-FAKE
+	freq: 5180
+	signal: -52 dBm
+	tx bitrate: 866.7 MBit/s
+	rx bitrate: 780.0 MBit/s

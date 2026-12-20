@@ -1,0 +1,38 @@
+#version 450
+// Frame generation 2/4: block matching at half resolution. One workgroup per blk x blk block of the previous frame (blk 8 or 16); 64
+// threads share the (2*rad+1)^2 candidates, SAD on luma, a small penalty on |v| so flat areas keep the zero vector.
+// v = displacement prev -> cur, in half-resolution pixels.
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 3) readonly buffer LA { uint a[]; };
+layout(set = 0, binding = 4) readonly buffer LB { uint b[]; };
+layout(set = 0, binding = 5) writeonly buffer VR { int vr[]; };
+layout(push_constant) uniform PC { int mode, w, h, hw, hh, bw, bh, curB, blk, rad; float t; } pc;
+shared uint best;
+uint lumaPrev(ivec2 q) { int i = q.y * pc.hw + q.x; return pc.curB == 0 ? b[i] : a[i]; }
+uint lumaCur(ivec2 q) { int i = q.y * pc.hw + q.x; return pc.curB == 0 ? a[i] : b[i]; }
+void main() {
+    ivec2 blk = ivec2(gl_WorkGroupID.xy);
+    uint t = gl_LocalInvocationIndex;
+    if (t == 0u) best = 0xFFFFFFFFu;
+    barrier();
+    ivec2 hi = ivec2(pc.hw - 1, pc.hh - 1);
+    uint side = uint(2 * pc.rad + 1);
+    for (uint idx = t; idx < side * side; idx += 64u) {
+        int dx = int(idx % side) - pc.rad, dy = int(idx / side) - pc.rad;
+        uint sad = 0u;
+        for (int j = 0; j < pc.blk; ++j)
+            for (int i = 0; i < pc.blk; ++i) {
+                ivec2 q = min(blk * pc.blk + ivec2(i, j), hi);
+                ivec2 r = clamp(q + ivec2(dx, dy), ivec2(0), hi);
+                sad += uint(abs(int(lumaPrev(q)) - int(lumaCur(r))));
+            }
+        atomicMin(best, ((sad + uint(2 * (abs(dx) + abs(dy)))) << 13) | idx);
+    }
+    barrier();
+    if (t == 0u) {
+        uint idx = best & 8191u;
+        int o = (blk.y * pc.bw + blk.x) * 2;
+        vr[o] = int(idx % side) - pc.rad;
+        vr[o + 1] = int(idx / side) - pc.rad;
+    }
+}

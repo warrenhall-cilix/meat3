@@ -1,0 +1,11 @@
+I: Bus=0003 Vendor=046d Product=c34b Version=0111
+N: Name="Logitech G915 Keyboard"
+P: Phys=usb-0000:00:14.0-1.2/input0
+U: Uniq=FAKEKBDUNIQ0001
+H: Handlers=sysrq kbd leds event3
+
+I: Bus=0003 Vendor=046d Product=c08b Version=0111
+N: Name="Logitech G502 Mouse"
+P: Phys=usb-0000:00:14.0-1.3/input0
+U: Uniq=
+H: Handlers=mouse0 event4

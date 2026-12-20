@@ -1,0 +1,35 @@
+version 1
+image name=ok policy=transfer
+frobnicate name=x policy=transfer
+image nmae=x policy=transfer
+image name=x policy=teleport
+image name=x when=sometimes policy=transfer
+image ord=-1 policy=transfer
+image ord=12x policy=transfer
+image extent=0x5 policy=transfer
+image extent=1x2x3x4 policy=transfer
+image extent=17 policy=transfer
+image mips=0 policy=transfer
+image layers=abc policy=transfer
+image usage_has=color_attachment,bogus policy=transfer
+image recon=sometimes policy=transfer
+image name= policy=transfer
+image policy=transfer
+image name=x
+image name=x name=y policy=transfer
+image name=x policy=transfer stray
+image name="unterminated policy=transfer
+image =x policy=transfer
+default name=x policy=transfer
+default when=always
+default policy=discard
+default policy=tolerate
+buffer name=vb policy=transfer
+version 1
+recon sig=2d:* class=persistent
+recon sig=2d:* ord=* class=permanent
+recon sig=2d:* ord=* class=unknown bytes=-5
+recon sig=2d:* ord=* class=unknown colour=red
+recon sig= ord=* class=unknown
+name=x policy=transfer
+image name=last policy=discard

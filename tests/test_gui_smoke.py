@@ -597,13 +597,303 @@ def _exercise(app, w, tmp, sock, osd_file, mock):
 
     # --- Experimental tab: notice gate, settings round-trip through mockd, firmware pin run with its log
     x = w.experimental
-    w.tabs.setCurrentIndex(w.tabs.indexOf(x))
+    w.show_page(x)
     _wait(app, lambda: x.stack.currentIndex() == 0, 5, "experimental notice shown first")
+    b = w.baconator
+    # Wendy's Double Baconator sits under Experimental: no top-level tab of its own, a page next to Hardware
+    assert w.tabs.indexOf(b) == -1 and w.tabs.indexOf(x) == -1
+    assert w.tabs.tabText(w.tabs.indexOf(w.exp_tabs)) == "Experimental"
+    assert w.tabs.indexOf(w.osd) + 1 == w.tabs.indexOf(w.exp_tabs) == w.tabs.count() - 2     # the System tab comes last
+    assert w.tabs.tabText(w.tabs.count() - 1) == "System" and w.tabs.widget(w.tabs.count() - 1) is w.system
+    assert [w.exp_tabs.tabText(i) for i in range(w.exp_tabs.count())] == ["Hardware", "Wendy's Double Baconator", "Framenator"]
+    assert w.tabs.currentWidget() is w.exp_tabs and w.exp_tabs.currentWidget() is x
+    _wait(app, lambda: b.stack.currentIndex() == 0, 5, "baconator gate shown before the notice is accepted")
     assert not x.btn_enable.isEnabled()
     x.chk_understand.setChecked(True)
     assert x.btn_enable.isEnabled()
     x.btn_enable.click()
     _wait(app, lambda: x.stack.currentIndex() == 1, 5, "experimental page unlocked")
+
+    # --- Wendy's Double Baconator tab: gate, settings round trip, launch options, session file, running games
+    # the tray's entry opens the page under Experimental (show_page), whatever page was in front
+    w.show_page(x)
+    w._tray_bcn_open()
+    assert w.tabs.currentWidget() is w.exp_tabs and w.exp_tabs.currentWidget() is b
+    w.show_page(b)
+    assert w.tabs.currentWidget() is w.exp_tabs and w.exp_tabs.currentWidget() is b
+    _wait(app, lambda: b.stack.currentIndex() == 1 and b.state.get("ok"), 5, "baconator page shown after acceptance")
+    assert "installed" in b.layer_lbl.text() and "Two RX 9070 XT" in b.pair_lbl.text()
+    assert "card A" in b.gpus_lbl.text() and "card B" in b.gpus_lbl.text(), b.gpus_lbl.text()   # two cards, one name: roles shown
+    assert b.cmb_gpu_a.count() >= 3 and b.cmb_gpu_a.itemData(0) == ""            # Automatic + the two cards
+    _wait(app, lambda: b.table.isVisible() and b.table.rowCount() >= 1, 5, "running games table filled from the mock")
+    assert not b.empty_lbl.isVisible() and b.table.item(0, 0).text() and b.table.item(0, 4).text() != "—"
+    assert b.launch_lbl.text() == "WDB_ENABLE=1 WDB_CONFIG=/tmp/meat3/wdb.conf %command%", b.launch_lbl.text()
+    # the master switch (docs/baconator.md "The switch"): On in the mock; Off is reflected in the line and the table
+    _wait(app, lambda: b.btn_switch.isChecked() and b.btn_switch.text().endswith(": On"), 5, "switch shown On")
+    assert b.switch_lbl.text() == "On: 1 game running with it", b.switch_lbl.text()
+    assert b.table.item(0, 3).text() == "with it", b.table.item(0, 3).text()
+    b.switch_box.grab().save(str(SHOTS / "baconator-switch-on-dark.png"))
+    b.btn_switch.click()
+    _wait(app, lambda: b.switch_lbl.text() == "Off" and not b.btn_switch.isChecked(), 5, "switch turned Off")
+    assert b.table.item(0, 3).text() == "without it: off by the switch", b.table.item(0, 3).text()
+    if getattr(w, "tray", None) is not None:
+        assert not w.tray_bcn.isChecked() and w.tray_bcn.text().endswith(": Off")
+    b.switch_box.grab().save(str(SHOTS / "baconator-switch-off-dark.png"))
+    b.btn_switch.click()
+    _wait(app, lambda: b.btn_switch.isChecked() and b.switch_lbl.text().startswith("On"), 5, "switch back On")
+    # Hold GPU clocks while active (ruling 52): off by default; on, the mock holds both cards and the rows say so
+    assert not b.chk_hold.isChecked() and b.clocks_lbl.text().startswith("Off:"), b.clocks_lbl.text()
+    assert "fan noise" in b.hold_lbl.text() and "restores on switch-off" in b.hold_lbl.text()
+    b.chk_hold.setChecked(True)
+    _wait(app, lambda: b.clocks_lbl.text().startswith("Holding 2 cards") and
+          b.clocks_lbl.text().count("held by meat3, 3050 MHz, 69% busy") == 2, 5, "clock hold shown per card")
+    b.switch_box.grab().save(str(SHOTS / "baconator-hold-clocks-dark.png"))
+    b.chk_hold.setChecked(False)
+    _wait(app, lambda: b.clocks_lbl.text().startswith("Off:") and "not held, 2540 MHz" in b.clocks_lbl.text(), 5,
+          "clock hold off")
+    # an older meat3d (no "clocks" in baconator_get): the option is not offered at all
+    b._show_clocks({"ok": True, "settings": {}})
+    assert b.chk_hold.isHidden() and b.hold_lbl.isHidden() and b.clocks_lbl.isHidden()
+    b._show_clocks({"ok": True, "settings": {"hold_clocks": False}, "clocks": {"line": "Off: x", "cards": []}})
+    assert not b.chk_hold.isHidden() and not b.hold_lbl.isHidden() and not b.chk_hold.isChecked()
+
+    def bget():
+        box = {}
+        w.link.request({"cmd": "baconator_get"}, lambda r: box.setdefault("r", r))
+        _wait(app, lambda: "r" in box, 5, "baconator_get")
+        return box["r"]
+    from meat3.core import baconator as core_bcn
+    core_defaults = {k: core_bcn.DEFAULTS[k] for k in ("depth", "pace", "pace_policy", "latency", "latency_site",
+                                                       "present_queue", "report", "depsync", "audit", "extra")}
+    mi = b.cmb_mode.findData("mirror")
+    b.cmb_mode.setCurrentIndex(mi)
+    b.cmb_mode.activated.emit(mi)                                  # what a click on the entry does
+    _wait(app, lambda: bget()["settings"]["mode"] == "mirror", 5, "mode saved through the daemon")
+    _wait(app, lambda: b.cmb_mode.currentData() == "mirror" and "saved" in b.msg.text(), 5, "field follows the daemon")
+    b.chk_same.setChecked(True)
+    _wait(app, lambda: bget()["settings"]["same_device"] is True, 5, "same_device saved")
+    b.ed_pattern.setText("abc")                                    # not a valid frame pattern
+    b.ed_pattern.editingFinished.emit()
+    _wait(app, lambda: "Not saved" in b.msg.text(), 5, "rejected value reported")
+    _wait(app, lambda: b.ed_pattern.text() == "ab", 5, "rejected value restored the field")
+    assert bget()["settings"]["pattern"] == "ab"
+    # the session file needs a games list, and lives under the (redirected) XDG_CONFIG_HOME
+    from meat3.osd import baconator as bcn
+    envf = tmp / "config" / "environment.d" / "90-meat3-baconator.conf"
+    assert bcn.env_file() == envf and not envf.exists() and not b.chk_every.isChecked()
+    b.chk_every.setChecked(True)
+    assert not b.chk_every.isChecked() and not envf.exists(), "session file must be refused with no games listed"
+    assert "Couldn't change it" in b.msg.text()
+    b.ed_games.setText("Darktide.exe, eurotrucks2")
+    b.ed_games.editingFinished.emit()
+    _wait(app, lambda: bget()["settings"]["games"] == ["Darktide.exe", "eurotrucks2"], 5, "games saved")
+    b.chk_every.setChecked(True)
+    assert envf.read_text().splitlines()[1:] == ["WDB_ENABLE=1", "WDB_CONFIG=/tmp/meat3/wdb.conf"], envf.read_text()
+    b.ed_games.setText("")                                         # emptying the list withdraws the session file
+    b.ed_games.editingFinished.emit()
+    _wait(app, lambda: not envf.exists() and not b.chk_every.isChecked(), 5, "session file withdrawn with the list")
+    b.chk_same.setChecked(False)
+    _wait(app, lambda: bget()["settings"]["same_device"] is False, 5, "same_device cleared")
+    # Vsync (ruling 55): a combo of the main settings, Game decides by default; the daemon writes WDB_VSYNC only off it
+    assert b.cmb_vsync.isVisible() and b.vsync_lbl.text() == "Vsync"
+    assert [b.cmb_vsync.itemText(i) for i in range(b.cmb_vsync.count())] == ["Game decides", "Off", "On"]
+    assert b.cmb_vsync.currentData() == "app" == core_bcn.DEFAULTS["vsync"] and "tear" in b.cmb_vsync.toolTip()
+    for val in ("off", "on", "app"):
+        i = b.cmb_vsync.findData(val)
+        b.cmb_vsync.setCurrentIndex(i)
+        b.cmb_vsync.activated.emit(i)
+        _wait(app, lambda v=val: bget()["settings"]["vsync"] == v, 5, f"vsync {val} saved through the daemon")
+    # an older meat3d (no "vsync" in its settings): the combo is not offered; it comes back with a daemon that has it
+    old_settings = {k: v for k, v in bget()["settings"].items() if k != "vsync"}
+    b._fill_settings({"ok": True, "settings": old_settings})
+    assert b.cmb_vsync.isHidden() and b.vsync_lbl.isHidden()
+    b._fill_settings(bget())
+    assert not b.cmb_vsync.isHidden() and b.cmb_vsync.currentData() == "app"
+    # History images (ruling 66): next to Vsync, copied between the cards by default; the daemon writes WDB_AFR_HISTORY only off it
+    assert b.cmb_history.isVisible() and b.history_lbl.text() == "History images"
+    assert [b.cmb_history.itemData(i) for i in range(b.cmb_history.count())] == ["sync", "own", "own_pairs"]
+    assert b.cmb_history.currentData() == "sync" == core_bcn.DEFAULTS["history"] and "shimmer" in b.cmb_history.toolTip()
+    for val in ("own", "own_pairs", "sync"):
+        i = b.cmb_history.findData(val)
+        b.cmb_history.setCurrentIndex(i)
+        b.cmb_history.activated.emit(i)
+        _wait(app, lambda v=val: bget()["settings"]["history"] == v, 5, f"history {val} saved through the daemon")
+    old_settings = {k: v for k, v in bget()["settings"].items() if k != "history"}
+    b._fill_settings({"ok": True, "settings": old_settings})
+    assert b.cmb_history.isHidden() and b.history_lbl.isHidden() and not b.cmb_vsync.isHidden()
+    b._fill_settings(bget())
+    assert not b.cmb_history.isHidden() and b.cmb_history.currentData() == "sync"
+    # Advanced group: collapsed until opened; each knob is a combo the daemon validates; "other knobs" is the extra list
+    assert not b.advanced.isVisible() and b.btn_adv.text().startswith("Advanced")
+    b.btn_adv.setChecked(True)
+    assert b.advanced.isVisible()
+    assert b.cmb_gpu_a.isVisible() and b.cmb_gpu_b.isVisible(), "the GPU dropdowns are in the Advanced group"
+    assert b.cmb_latency_site.findData("token") >= 0 and b.cmb_pace_policy.count() == 2 and b.cmb_depsync.count() == 2
+    for cmb, key, val in ((b.cmb_depth, "depth", "2"), (b.cmb_pace, "pace", "off"), (b.cmb_latency, "latency", "low"),
+                          (b.cmb_latency_site, "latency_site", "token"), (b.cmb_present_queue, "present_queue", "own"),
+                          (b.cmb_report, "report", "1"), (b.cmb_pace_policy, "pace_policy", "image"),
+                          (b.cmb_depsync, "depsync", "off")):  # auto is the default (ruling 54)
+        assert cmb.findData(core_defaults[key]) >= 0 and cmb.currentData() == core_defaults[key], key
+        i = cmb.findData(val)
+        cmb.setCurrentIndex(i)
+        cmb.activated.emit(i)
+        _wait(app, lambda k=key, v=val: bget()["settings"][k] == v, 5, f"{key} saved through the daemon")
+    b.ed_audit.setText("25")
+    b.ed_audit.editingFinished.emit()
+    _wait(app, lambda: bget()["settings"]["audit"] == "25", 5, "audit saved through the daemon")
+    b.ed_audit.setText("often")                                    # not a number
+    b.ed_audit.editingFinished.emit()
+    _wait(app, lambda: "Not saved" in b.msg.text(), 5, "a bad audit count is refused")
+    _wait(app, lambda: b.ed_audit.text() == "25", 5, "audit field restored")
+    b.ed_extra.setText("WDB_AFR_TRANSPORT=hostptr, WDB_AFR_XFER=off")
+    b.ed_extra.editingFinished.emit()
+    _wait(app, lambda: bget()["settings"]["extra"] == ["WDB_AFR_TRANSPORT=hostptr", "WDB_AFR_XFER=off"], 5, "extra saved")
+    b.ed_extra.setText("WDB_LOG_DIR=x")                            # not on the allowlist
+    b.ed_extra.editingFinished.emit()
+    _wait(app, lambda: "Not saved" in b.msg.text(), 5, "a knob off the list is refused")
+    _wait(app, lambda: b.ed_extra.text() == "WDB_AFR_TRANSPORT=hostptr, WDB_AFR_XFER=off", 5, "field restored")
+    _pump(app, 2.5)                                                # a poll with the group open
+    w.grab().save(str(SHOTS / "baconator-advanced-dark.png"))
+    for key in core_defaults:
+        b._send({key: core_defaults[key]})
+    _wait(app, lambda: all(bget()["settings"][k] == core_defaults[k] for k in core_defaults), 5, "advanced back to defaults")
+    b.btn_adv.setChecked(False)
+    assert not b.advanced.isVisible()
+    mi = b.cmb_mode.findData("afr")
+    b.cmb_mode.setCurrentIndex(mi)
+    b.cmb_mode.activated.emit(mi)
+    _wait(app, lambda: bget()["settings"]["mode"] == "afr", 5, "mode back to afr")
+    # an old daemon answers ok=false: a plain sentence, no traceback, and the tab recovers
+    b.on_state({"ok": False, "msg": "unknown command"})
+    assert b.stack.currentIndex() == 2 and "update meat3d" in b.unavailable.text()
+    _wait(app, lambda: b.stack.currentIndex() == 1, 6, "page back after the next poll")
+    # --- "Pick from Steam": a fake library under a redirected HOME, scanned off the GUI thread
+    from PySide6.QtCore import Qt
+    home = tmp / "home"
+    lib = home / ".local" / "share" / "Steam" / "steamapps"
+    for appid, name, inst, exes in (("1001", "Space Game", "SpaceGame", {"SpaceGame.exe": 9000, "Tools/Editor.exe": 500}),
+                                    ("1002", "Truck Sim", "TruckSim", {"bin/truck": 700}),
+                                    ("1003", "Odd Name", "Odd", {"B\u00e4d Name.exe": 100}),
+                                    ("228980", "Steamworks Common Redistributables", "Steamworks Shared", {"x.exe": 1})):
+        lib.mkdir(parents=True, exist_ok=True)
+        (lib / f"appmanifest_{appid}.acf").write_text('"AppState"\n{\n"appid" "%s"\n"name" "%s"\n"installdir" "%s"\n'
+                                                      '"SizeOnDisk" "123456"\n}\n' % (appid, name, inst))
+        for rel, size in exes.items():
+            f = lib / "common" / inst / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes((b"\x7fELF" if not rel.endswith(".exe") else b"MZ") + b"\0" * size)
+            if not rel.endswith(".exe"):
+                f.chmod(0o755)
+    old_home = os.environ.get("HOME")
+    try:
+        os.environ["HOME"] = str(tmp / "nohome")                       # first: no Steam at all -> the empty state
+        dlg = b.pick_from_steam()
+        _wait(app, lambda: dlg.scan is not None and dlg.empty.isVisibleTo(dlg), 5, "steam picker empty state")
+        assert "No Steam library" in dlg.empty.text() and not dlg.btn_add.isEnabled()
+        dlg.reject()
+        os.environ["HOME"] = str(home)
+        dlg = b.pick_from_steam()
+        _wait(app, lambda: dlg.scan is not None and dlg.table.rowCount() == 3, 5, "steam picker lists the games (no tools)")
+        assert [dlg.table.item(i, 0).text() for i in range(3)] == ["Odd Name", "Space Game", "Truck Sim"]
+        assert dlg.table.cellWidget(1, 2).count() == 2 and dlg.exe_of(1) == "SpaceGame.exe"       # largest first, combo
+        assert dlg.exe_of(2) == "truck" and not (dlg.table.item(0, 0).flags() & Qt.ItemIsSelectable)  # refused name is greyed
+        dlg.table.selectRow(1)
+        assert dlg.btn_add.isEnabled() and dlg.chosen() == ["SpaceGame.exe"]
+        dlg.table.selectRow(0)                                         # a greyed row cannot be chosen
+        assert not dlg.btn_add.isEnabled() and dlg.chosen() == []
+        dlg.table.selectRow(1)
+        _pump(app, 0.3)
+        dlg.grab().save(str(SHOTS / "baconator-steam-dark.png"))
+        dlg.filter.setText("space")
+        assert dlg.table.isRowHidden(0) and not dlg.table.isRowHidden(1) and dlg.table.isRowHidden(2)
+        dlg.table.selectRow(1)
+        dlg.btn_add.click()
+        _wait(app, lambda: bget()["settings"]["games"] == ["SpaceGame.exe"], 5, "picked game saved through the daemon")
+        assert b.ed_games.text() == "SpaceGame.exe"
+        # --- Games list and per-game profiles (baconator_profile_set / _del through the mock daemon)
+        b._steam_games, b._scan_thread = None, None
+        b.scan_steam()
+        _wait(app, lambda: b._steam_games is not None and b.games_table.rowCount() == 3, 5, "games list from Steam")
+        keys = [r[0] for r in b._game_rows]
+        row = keys.index("1001")
+        b.games_table.selectRow(row)
+        assert b.btn_profile.isEnabled() and not b.btn_profile_rm.isEnabled()
+        pd = b.edit_profile(row)
+        assert pd.cmb_exe.currentText() == "SpaceGame.exe" and pd.cmb_exe.count() == 2
+        pd.combos["mode"].setCurrentIndex(pd.combos["mode"].findData("mirror"))
+        pd.ed_pattern.setText("aab")
+        pd.combos["pace"].setCurrentIndex(pd.combos["pace"].findData("off"))
+        pd.combos["pace_policy"].setCurrentIndex(pd.combos["pace_policy"].findData("image"))
+        pd.combos["latency_site"].setCurrentIndex(pd.combos["latency_site"].findData("token"))
+        pd.combos["depsync"].setCurrentIndex(pd.combos["depsync"].findData("auto"))
+        pd.combos["vsync"].setCurrentIndex(pd.combos["vsync"].findData("off"))
+        pd.ed_audit.setText("40")
+        pd.ed_dep.setPlainText("version 1\nimage name=history policy=transfer\ndefault policy=tolerate\n")
+        _pump(app, 0.2)
+        pd.grab().save(str(SHOTS / "baconator-profile-dark.png"))
+        pd.btn_save.click()
+        _wait(app, lambda: (bget().get("profiles") or {}).get("1001", {}).get("mode") == "mirror", 5, "profile saved")
+        assert bget()["profiles"]["1001"] == {"name": "Space Game", "processes": ["SpaceGame.exe"], "enabled": True,
+                                              "mode": "mirror", "pattern": "aab", "pace": "off", "pace_policy": "image",
+                                              "latency_site": "token", "depsync": "auto", "audit": "40",
+                                              "vsync": "off", "dep_profile": "version 1\nimage name=history policy=transfer\n"
+                                                             "default policy=tolerate\n"}
+        _wait(app, lambda: b._game_rows and b._game_rows[0][0] == "1001", 5, "a game with a profile is listed first")
+        assert b.games_table.item(0, 3).text() == ("mode=mirror, pattern=aab, pace=off, pace_policy=image, latency_site=token, "
+                                                           "depsync=auto, audit=40, vsync=off, dependency profile (3 lines)")
+        # an older meat3d (no vsync in its settings): the profile dialog does not offer vsync either (review F14)
+        full_state = b.state
+        b.state = {**full_state, "settings": {k: v for k, v in full_state["settings"].items() if k != "vsync"}}
+        pd = b.edit_profile(0)
+        assert "vsync" not in pd.combos and "vsync" not in pd.profile() and "depsync" in pd.combos
+        pd.reject()
+        # ... and one older than ruling 66 (no history) does not get the history combo
+        b.state = {**full_state, "settings": {k: v for k, v in full_state["settings"].items() if k != "history"}}
+        pd = b.edit_profile(0)
+        assert "history" not in pd.combos and "history" not in pd.profile() and "vsync" in pd.combos
+        pd.reject()
+        b.state = full_state
+        _pump(app, 0.1)
+        pd = b.edit_profile(0)                                          # a bad pattern keeps the dialog open
+        pd.ed_pattern.setText("xyz")
+        pd.btn_save.click()
+        assert pd.isVisible() and "pattern" in pd.problem.text()
+        pd.ed_pattern.setText("aab")
+        pd.ed_dep.setPlainText("version 1\nimage name=a")           # a rule with no policy: the line is named
+        pd.btn_save.click()
+        assert pd.isVisible() and "dep_profile line 2" in pd.problem.text()
+        pd.reject()
+        b.ed_new_game.setText("vkcube")                                 # a game outside Steam, by program name
+        b.ed_new_game.returnPressed.emit()
+        pd = b.profile_dialog
+        assert pd.cmb_exe.currentText() == "vkcube"
+        pd.chk_on.setChecked(False)
+        pd.btn_save.click()
+        _wait(app, lambda: (bget().get("profiles") or {}).get("vkcube", {}).get("enabled") is False, 5, "vkcube profile")
+        _pump(app, 0.4)
+        b.games_table.parentWidget().grab().save(str(SHOTS / "baconator-games-dark.png"))
+        b.games_table.selectRow([r[0] for r in b._game_rows].index("vkcube"))
+        assert b.btn_profile_rm.isEnabled()
+        b.btn_profile_rm.click()
+        _wait(app, lambda: "vkcube" not in (bget().get("profiles") or {}), 5, "vkcube profile removed")
+        b.remove_profile([r[0] for r in b._game_rows].index("1001"))
+        _wait(app, lambda: not bget().get("profiles"), 5, "profiles removed")
+    finally:
+        if old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = old_home
+    b.ed_games.setText("")
+    b.ed_games.editingFinished.emit()
+    _wait(app, lambda: bget()["settings"]["games"] == [], 5, "games cleared again")
+    b.ed_games.setText("")
+    _pump(app, 0.5)
+    w.grab().save(str(SHOTS / "baconator-dark.png"))
+    w.theme_actions["liquid"].trigger()
+    _pump(app, 0.6)
+    w.grab().save(str(SHOTS / "baconator-liquid.png"))
+    w.theme_actions["dark"].trigger()
+    w.show_page(x)
     _wait(app, lambda: "nv0.oc.msvdd_offset" in w.overclock.rows, 5, "experimental control shown once accepted")
     _wait(app, lambda: x.guards.rowCount() >= 9, 5, "guard table filled")
     _pump(app, 0.3)

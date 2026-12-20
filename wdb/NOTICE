@@ -1,0 +1,30 @@
+Wendys Double Baconator (WDB)
+
+This product includes software developed by third parties, vendored under third_party/:
+
+- Vulkan-Headers (https://github.com/KhronosGroup/Vulkan-Headers)
+  Copyright The Khronos Group Inc. Licensed under Apache-2.0 / MIT; see
+  third_party/Vulkan-Headers/LICENSE.md and LICENSES/.
+
+- Vulkan-Utility-Libraries (https://github.com/KhronosGroup/Vulkan-Utility-Libraries)
+  Copyright The Khronos Group Inc., Valve Corporation, LunarG, Inc. Licensed under
+  Apache-2.0; see third_party/Vulkan-Utility-Libraries/LICENSE.md and LICENSES/.
+
+Exact tags and commits are recorded in third_party/VERSIONS.md.
+
+Code later generated from the Vulkan registry or derived from the Vulkan Validation
+Layers (KhronosGroup/Vulkan-ValidationLayers, Apache-2.0) will be credited here.
+
+- Vulkan-ValidationLayers (https://github.com/KhronosGroup/Vulkan-ValidationLayers)
+  Copyright The Khronos Group Inc., Valve Corporation, LunarG, Inc., Google Inc. Licensed
+  under Apache-2.0. The mirror-mode code generator (codegen/mirror.py) and its output
+  (src/generated/mirror_*) follow the design of the validation layers' handle wrapping
+  (layer_chassis_dispatch) and deep pNext-chain unwrapping (safe structs). No VVL source
+  text is copied; if any is added later it must keep its upstream licence header.
+
+- font8x8 (https://github.com/dhepper/font8x8), commit 8e279d2d864e79128e96188a6b9526cfa3fbfef9, by Daniel Hepper,
+  after the IBM PC BIOS font. Public domain. third_party/font8x8/font8x8_basic.h (basic Latin, U+0000-U+007F) is
+  turned into src/layer/hud/shaders/hud_font.glsl and compiled into the layer's HUD fragment shader.
+
+- doctest (https://github.com/doctest/doctest), unit tests only, not shipped in the layer.
+  Copyright (c) 2016-2023 Viktor Kirilov. MIT licence; see third_party/doctest/LICENSE.txt.

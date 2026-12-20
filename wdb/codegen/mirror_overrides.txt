@@ -1,0 +1,330 @@
+# WDB mirror-mode generator overrides. Read by codegen/mirror.py. One directive per line, `#` comments.
+# Names accept shell-style brace expansion: vkGet{Buffer,Image}MemoryRequirements{,2,2KHR}.
+#
+#   hw <cmd>...                    hand-written command: excluded from generation, gets an extern hw_<cmd>
+#   hide_ext <ext>...              extension whose items are hidden even if allowed elsewhere (non-core items only)
+#   hide_cmd <cmd-glob>...         command hidden in mirror mode (core items that cannot be hidden via an extension)
+#   hide_struct <struct-glob>...   struct stripped from pNext chains / not unwrapped
+#   hw_struct <Struct>...          struct whose fixer (fixo_<Struct>) is hand-written (descriptors_unwrap.cpp)
+#   skip_struct <Struct>...        struct only ever reached through a hand-written fixer; no fixer generated
+#   guard <Struct.member|cmd.param> <expr>
+#                                  condition under which a handle member/param is meaningful. REQUIRED for every
+#                                  noautovalidity handle member (the build fails if one is missing). Bare member
+#                                  (or param) names mean `o->member` (or the param); `c` is the UnwrapCtx. The
+#                                  literal `hw` says a hand-written helper owns the member.
+#   nofilter <Struct.member|cmd.param>
+#                                  struct array whose elements are positional: an element missing on B drops the
+#                                  whole command on B instead of being filtered out
+#   shared_host <cmd> <expr>       destination buffer (a wrapped VkBuffer, in terms of the params) of a command that
+#                                  writes host-visible memory: dropped on B when b_drop_shared_host(expr) (host-shared
+#                                  memory; WDB_VERIFY redirects it to a twin instead); on A also a definite GPU write
+#                                  (gpu_write_check, kind xfer) when the buffer is bound to upload-class memory
+#   gpu_write_image <cmd> <expr>   definite GPU write on A (kind image) of an image, image view, VkRenderingInfo* or
+#                                  VkRenderPassBeginInfo* (runtime.h gpu_write_check overloads): one flag test per handle
+#   gpu_write_xfb <cmd> <arr> <n>  definite GPU write on A (kind xfb) of each buffer of an array of n (null elements skipped)
+#   bound_sets <cmd> <arr> <n>    descriptor sets bound on A: a set holding upload-class storage descriptors (kFlagUploadClass)
+#                                  is re-evaluated against the current writability (runtime.h bound_sets_check)
+#   inherit_flag <cmd> <src>       the created view / framebuffer inherits kFlagUploadClass from <src> (a VkBuffer, a
+#                                  VkImage, or the VkFramebufferCreateInfo*: OR over its attachments; runtime.h)
+#   post_create <cmd> <hook>       hand-written hook called with the command's parameters after a successful create (out
+#                                  handles already wrapped; batch creates: some may be null). Declared in mirror_cmds.h
+#   scope <Render|Conditional|Xfb> <open|close> <cmd>...
+#                                  scope opener/closer: an opener dropped on B suppresses B until its closer
+#   force <both|a_only> <cmd>...   override the shape-derived class (both = action, a_only = query)
+#   afr <render|both|both_timestamp|both_event|secondaries|xfer|xfer_always|none> <cmd-glob>...
+#                                  AFR classification (docs/AFR.md 5.1): A's pass notes kCbRender / kCbBoth in CbState::afr;
+#                                  secondaries ORs the executed command buffers' flags into the primary. Globs match the
+#                                  generated vkCmd* only; one that matches none is an error. both / both_timestamp /
+#                                  both_event note kCbBoth with a reason bit (Stage 2b P4, CbState::afr_why). Every shared_host
+#                                  command also hands its destination to its readback hook (mirror.py AFR_RB_ARGS: a buffer the
+#                                  CPU reads back -> kCbBoth, or with results tracking its exact bytes, Stage 2b P4).
+#                                  Stage 2b P3, the xfer variant (what the device that skips a frame's render work runs):
+#                                  every generated vkCmd* carries exactly one of xfer (recorded into the variant when A is
+#                                  outside a render scope; notes kCbXfer), xfer_always (recorded wherever it is recorded) or
+#                                  none (never). xfer never goes with render or on an inside-only command; xfer_always goes
+#                                  with render only on a legacy render-pass begin; xfer on vkCmdExecuteCommands needs
+#                                  secondaries. A shared_host destination with kFlagHostRead (readback) is never recorded
+#   dep <draw|dispatch|xfer|hook|none> <cmd-glob>...
+#                                  Stage 2b P5, the dependency recon (WDB_AFR_REPORT, docs/AFR.md "Dependency recon"): A's pass
+#                                  calls dep::rec_draw / dep::rec_dispatch, or dep::rec_<Name> (xfer, hook) with the command's
+#                                  parameters, when the command buffer has an access log (CbState::dep); generated/dep_hooks.h
+#                                  declares them, src/layer/mirror/dep_record.cpp implements them. Every generated vkCmd* is named
+#                                  by exactly one dep directive (none = it touches no tracked resource); a glob matching nothing
+#                                  is an error; xfer names exactly the transfer commands of afr xfer (dep_logic.h kReplicatingCmds)
+
+#   afr_query <cmd> <begin|end|reset|copy> <pool> <first> <count> [<flags>]
+#                                  Stage 2b P4: a query command (runtime.h afr_note_query in A's pass, after the unwrap)
+#   afr_read <cmd> <buffer> [<count>] Stage 2b P4: a buffer (or an array of count buffers) A's GPU reads (runtime.h afr_note_read)
+# ---------------------------------------------------------------------------------------------
+# Hand-written commands
+# ---------------------------------------------------------------------------------------------
+# Instance / physical device
+hw vkCreateInstance vkDestroyInstance vkGetInstanceProcAddr vkGetDeviceProcAddr vkEnumeratePhysicalDevices
+hw vkEnumeratePhysicalDeviceGroups{,KHR} vkEnumerateDeviceExtensionProperties
+hw vkGetPhysicalDeviceFeatures{,2,2KHR} vkGetPhysicalDeviceProperties2{,KHR}
+# chaos exec (docs/CHAOS_EXEC.md 3.3.3-3.3.4, I17): the pair's merge; A's answer unchanged without a pair
+hw vkGetDescriptorSetLayoutSupport{,KHR}
+hw vkGetPhysicalDeviceProperties vkGetPhysicalDeviceFormatProperties{,2,2KHR} vkGetPhysicalDeviceImageFormatProperties{,2,2KHR}
+hw vkGetPhysicalDeviceMemoryProperties{,2,2KHR} vkGetPhysicalDeviceSparseImageFormatProperties{,2,2KHR}
+# Device / queues
+hw vkCreateDevice vkDestroyDevice vkGetDeviceQueue vkGetDeviceQueue2
+# Command buffers
+hw vkAllocateCommandBuffers vkFreeCommandBuffers vkResetCommandPool vkDestroyCommandPool
+hw vkBeginCommandBuffer vkEndCommandBuffer vkResetCommandBuffer
+# Queue / sync
+hw vkQueueSubmit vkQueueSubmit2{,KHR} vkQueueBindSparse vkQueueWaitIdle vkDeviceWaitIdle
+hw vkCreateFence vkDestroyFence vkResetFences vkGetFenceStatus vkWaitForFences
+hw vkCreateSemaphore vkDestroySemaphore vkWaitSemaphores{,KHR} vkSignalSemaphore{,KHR} vkGetSemaphoreCounterValue{,KHR}
+# Queue debug labels: AFR takes the A queue's layer mutex (P1 O5, docs/stage2b/P1-present-thread.md)
+hw vkQueueBeginDebugUtilsLabelEXT vkQueueEndDebugUtilsLabelEXT vkQueueInsertDebugUtilsLabelEXT
+# vkSetEvent: a host signal that can release GPU work reading upload memory, so it flushes the shadows first
+hw vkSetEvent
+# Swapchain
+hw vkCreateSwapchainKHR vkDestroySwapchainKHR vkGetSwapchainImagesKHR vkAcquireNextImageKHR vkAcquireNextImage2KHR vkQueuePresentKHR
+# Memory
+hw vkAllocateMemory vkFreeMemory vkMapMemory vkUnmapMemory vkMapMemory2{,KHR} vkUnmapMemory2{,KHR}
+hw vkFlushMappedMemoryRanges vkInvalidateMappedMemoryRanges
+# Resources and binding
+hw vkCreateBuffer vkCreateImage vkBindBufferMemory{,2,2KHR} vkBindImageMemory{,2,2KHR}
+# ruling 67 review R1: a held dependency copy-in naming the image is resolved before the driver destroys it
+hw vkDestroyImage
+# Addresses
+hw vkGetBufferDeviceAddress{,KHR,EXT} vkGetBufferOpaqueCaptureAddress{,KHR} vkGetDeviceMemoryOpaqueCaptureAddress{,KHR}
+# Memory requirements
+hw vkGet{Buffer,Image}MemoryRequirements{,2,2KHR} vkGetDevice{Buffer,Image}MemoryRequirements{,KHR}
+# Descriptors
+hw vkAllocateDescriptorSets vkFreeDescriptorSets vkResetDescriptorPool vkDestroyDescriptorPool
+hw vkCreateDescriptorUpdateTemplate{,KHR} vkDestroyDescriptorUpdateTemplate{,KHR} vkUpdateDescriptorSetWithTemplate{,KHR}
+hw vkCmdPushDescriptorSetWithTemplate{,KHR,2,2KHR}
+# Debug / private data
+hw vkSetDebugUtilsObject{Name,Tag}EXT vkDebugMarkerSetObject{Name,Tag}EXT vkSetPrivateData{,EXT} vkGetPrivateData{,EXT}
+# External handles
+hw vkGetMemoryFdKHR vkGetMemoryFdPropertiesKHR vkGetSemaphoreFdKHR vkImportSemaphoreFdKHR vkGetFenceFdKHR vkImportFenceFdKHR
+hw vkGetDeviceFaultInfoEXT
+# Stage 2b P4: query results from the device that ran the query; host resets and event status feed its bookkeeping
+hw vkGetQueryPoolResults vkResetQueryPool vkResetQueryPoolEXT vkGetEventStatus
+
+# Struct helpers implemented by hand: VkWriteDescriptorSet (by descriptor type, incl. inline uniform block and
+# mutable) and VkDescriptorSetLayoutBinding::pImmutableSamplers. VkDescriptorImageInfo is only reached through them.
+hw_struct VkWriteDescriptorSet VkDescriptorSetLayoutBinding VkCopyDescriptorSet
+skip_struct VkDescriptorImageInfo
+
+# ---------------------------------------------------------------------------------------------
+# Hidden in mirror mode (beyond ext_policy.txt HIDE and the unlisted extensions)
+# ---------------------------------------------------------------------------------------------
+# VK_EXT_shader_module_identifier, VK_KHR_pipeline_executable_properties, VK_EXT_map_memory_placed and
+# VK_EXT_device_address_binding_report are unlisted in mirror_allow.txt, hence already hidden. Sparse
+# resources, device groups, host image copy and protected memory are core (or promoted), so list them here.
+hide_ext VK_EXT_host_image_copy VK_KHR_device_group
+# sparse
+# The sparse memory requirement queries are core 1.0 / 1.1 / 1.3 and vkd3d-proton loads them as mandatory (a null pointer
+# fails its device creation): hand-written, they report no sparse requirements (no sparse image can exist here).
+hw vkGetImageSparseMemoryRequirements{,2,2KHR} vkGetDeviceImageSparseMemoryRequirements{,KHR}
+hide_struct VkSparse* VkImageSparse* VkBindSparseInfo VkPhysicalDeviceSparse*
+# device groups
+hide_cmd vkGetDeviceGroup* vkCmdSetDeviceMask{,KHR} vkCmdDispatchBase{,KHR}
+hide_struct VkDeviceGroup* VkBindBufferMemoryDeviceGroupInfo* VkBindImageMemoryDeviceGroupInfo* VkPhysicalDeviceGroupProperties*
+# host image copy (core 1.4)
+hide_cmd vkCopyMemoryToImage{,EXT} vkCopyImageToMemory{,EXT} vkCopyImageToImage{,EXT} vkTransitionImageLayout{,EXT}
+hide_struct VkHostImage* VkCopyMemoryToImage* VkCopyImageToMemory* VkCopyImageToImage* VkMemoryToImageCopy* VkImageToMemoryCopy*
+hide_struct VkPhysicalDeviceHostImageCopy* VkSubresourceHostMemcpySize* VkHostImageCopyDevicePerformanceQuery*
+# protected memory
+hide_struct VkProtectedSubmitInfo VkPhysicalDeviceProtectedMemory* VkPhysicalDevicePipelineProtectedAccess*
+# descriptor buffer (VK_EXT_descriptor_buffer is HIDE; VK_KHR_maintenance6 also lists these under a `depends` block)
+hide_cmd vkCmdBindDescriptorBufferEmbeddedSamplers2EXT vkCmdSetDescriptorBufferOffsets2EXT
+hide_struct VkBindDescriptorBufferEmbeddedSamplersInfoEXT VkSetDescriptorBufferOffsetsInfoEXT
+
+# ---------------------------------------------------------------------------------------------
+# Guards for handle members that are only meaningful under a condition
+# ---------------------------------------------------------------------------------------------
+guard VkComputePipelineCreateInfo.basePipelineHandle (pipeline_flags(flags, pNext) & VK_PIPELINE_CREATE_2_DERIVATIVE_BIT) != 0
+guard VkGraphicsPipelineCreateInfo.basePipelineHandle (pipeline_flags(flags, pNext) & VK_PIPELINE_CREATE_2_DERIVATIVE_BIT) != 0
+guard VkGraphicsPipelineCreateInfo.layout gpl_needs(pNext, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT | VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)
+guard VkGraphicsPipelineCreateInfo.renderPass gpl_needs(pNext, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT | VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT | VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT)
+guard VkCommandBufferInheritanceInfo.renderPass c.render_pass_continue
+guard VkCommandBufferInheritanceInfo.framebuffer c.render_pass_continue
+guard VkFramebufferCreateInfo.pAttachments (flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) == 0
+guard VkRenderingAttachmentInfo.resolveImageView resolveMode != VK_RESOLVE_MODE_NONE
+guard VkBindImageMemoryInfo.memory !has_stype(pNext, VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_SWAPCHAIN_INFO_KHR)
+guard VkDescriptorUpdateTemplateCreateInfo.descriptorSetLayout templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET
+guard VkDescriptorUpdateTemplateCreateInfo.pipelineLayout templateType == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS
+guard vkCmdBeginTransformFeedbackEXT.pCounterBuffers pCounterBuffers != nullptr
+guard vkCmdEndTransformFeedbackEXT.pCounterBuffers pCounterBuffers != nullptr
+# owned by descriptors_unwrap.cpp (selected by descriptor type)
+guard VkWriteDescriptorSet.dstSet hw
+guard VkWriteDescriptorSet.pTexelBufferView hw
+guard VkDescriptorSetLayoutBinding.pImmutableSamplers hw
+guard VkDescriptorImageInfo.sampler hw
+guard VkDescriptorImageInfo.imageView hw
+
+# ---------------------------------------------------------------------------------------------
+# Struct arrays whose element order is meaningful (never filter an element out)
+# ---------------------------------------------------------------------------------------------
+nofilter VkRenderingInfo.pColorAttachments
+
+# ---------------------------------------------------------------------------------------------
+# Shared-host destinations: B drops commands that write them
+# ---------------------------------------------------------------------------------------------
+shared_host vkCmdCopyBuffer dstBuffer
+shared_host vkCmdCopyBuffer2{,KHR} pCopyBufferInfo->dstBuffer
+shared_host vkCmdCopyImageToBuffer dstBuffer
+shared_host vkCmdCopyImageToBuffer2{,KHR} pCopyImageToBufferInfo->dstBuffer
+shared_host vkCmdCopyQueryPoolResults dstBuffer
+shared_host vkCmdFillBuffer dstBuffer
+shared_host vkCmdUpdateBuffer dstBuffer
+shared_host vkCmdWriteBufferMarker{,2}AMD dstBuffer
+
+# ---------------------------------------------------------------------------------------------
+# GPU-write detector (WP11b): definite GPU writes on A into upload-class memory (buffers: shared_host above)
+# ---------------------------------------------------------------------------------------------
+gpu_write_image vkCmdCopyImage dstImage
+gpu_write_image vkCmdCopyImage2{,KHR} pCopyImageInfo->dstImage
+gpu_write_image vkCmdCopyBufferToImage dstImage
+gpu_write_image vkCmdCopyBufferToImage2{,KHR} pCopyBufferToImageInfo->dstImage
+gpu_write_image vkCmdBlitImage dstImage
+gpu_write_image vkCmdBlitImage2{,KHR} pBlitImageInfo->dstImage
+gpu_write_image vkCmdResolveImage dstImage
+gpu_write_image vkCmdResolveImage2{,KHR} pResolveImageInfo->dstImage
+gpu_write_image vkCmdClearColorImage image
+gpu_write_image vkCmdClearDepthStencilImage image
+# rendering attachments: the views of VkRenderingInfo; the framebuffer (or, imageless, VkRenderPassAttachmentBeginInfo)
+gpu_write_image vkCmdBeginRendering{,KHR} pRenderingInfo
+gpu_write_image vkCmdBeginRenderPass pRenderPassBegin
+gpu_write_image vkCmdBeginRenderPass2{,KHR} pRenderPassBegin
+# transform feedback: the bound buffers and the counter buffers written at the end
+gpu_write_xfb vkCmdBindTransformFeedbackBuffersEXT pBuffers bindingCount
+gpu_write_xfb vkCmdEndTransformFeedbackEXT pCounterBuffers counterBufferCount
+# views and framebuffers carry the flag of what they were made from
+bound_sets vkCmdBindDescriptorSets pDescriptorSets descriptorSetCount
+bound_sets vkCmdBindDescriptorSets2{,KHR} pBindDescriptorSetsInfo->pDescriptorSets pBindDescriptorSetsInfo->descriptorSetCount
+
+inherit_flag vkCreateBufferView pCreateInfo->buffer
+inherit_flag vkCreateImageView pCreateInfo->image
+inherit_flag vkCreateFramebuffer pCreateInfo
+# storage-descriptor writability: shader reflection at module / pipeline creation, set layouts, pipeline layouts (storage_rw.cpp)
+post_create vkCreateShaderModule on_create_shader_module
+post_create vkCreateDescriptorSetLayout on_create_set_layout
+post_create vkCreatePipelineLayout on_create_pipeline_layout
+post_create vkCreateGraphicsPipelines on_create_graphics_pipelines
+post_create vkCreateComputePipelines on_create_compute_pipelines
+# Stage 2b P4: a covered query pool gets its per-query owners (afr_results.cpp)
+post_create vkCreateQueryPool afr_on_create_query_pool
+
+# ---------------------------------------------------------------------------------------------
+# Scopes: an opener dropped on B suppresses B until the matching closer
+# ---------------------------------------------------------------------------------------------
+scope Render open vkCmdBeginRendering{,KHR} vkCmdBeginRenderPass{,2,2KHR}
+scope Render close vkCmdEndRendering{,KHR} vkCmdEndRenderPass{,2,2KHR}
+scope Conditional open vkCmdBeginConditionalRenderingEXT
+scope Conditional close vkCmdEndConditionalRenderingEXT
+scope Xfb open vkCmdBeginTransformFeedbackEXT
+scope Xfb close vkCmdEndTransformFeedbackEXT
+
+# ---------------------------------------------------------------------------------------------
+# Per-command class overrides (shape decides otherwise; the generator prints every class)
+# ---------------------------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------------------------
+# AFR classification (docs/AFR.md 5.1): what a command buffer carries decides where a submit runs it
+# ---------------------------------------------------------------------------------------------
+# render work: runs on the frame's owner only. vkCmdTraceRays*, vkCmdExecuteGeneratedCommands* are not in the allowed set.
+afr render vkCmdDraw* vkCmdDrawMesh* vkCmdDispatch* vkCmdBeginRendering{,KHR} vkCmdBeginRenderPass{,2,2KHR} vkCmdClearAttachments
+# results the CPU or the next frame reads from A: timestamps and events run on both devices in every frame (kCbBoth with a
+# reason, Stage 2b P4 / ARCH D5). Acceleration structure and micromap builds and copies are not in the allowed set.
+afr both_timestamp vkCmdWriteTimestamp*
+afr both_event vkCmdSetEvent* vkCmdResetEvent* vkCmdWaitEvents*
+# Stage 2b P4 (docs/stage2b/P4-results.md 3.3): query commands. Without results tracking they note kCbBoth as before; with it a
+# covered pool's uses are recorded and answered by the device that ran them (afr_results.cpp).
+afr_query vkCmdBeginQuery begin queryPool query 1
+afr_query vkCmdBeginQueryIndexedEXT begin queryPool query 1
+afr_query vkCmdEndQuery end queryPool query 1
+afr_query vkCmdEndQueryIndexedEXT end queryPool query 1
+afr_query vkCmdResetQueryPool reset queryPool firstQuery queryCount
+afr_query vkCmdCopyQueryPoolResults copy queryPool firstQuery queryCount flags
+# Stage 2b P4 (critique 8): GPU reads by A of buffers the CPU reads back. A B-only write into the same allocation that is not yet
+# in A's memory is waited for and copied before A's submit (afr_results.cpp results_gpu_read_sync).
+afr_read vkCmdCopyBuffer srcBuffer
+afr_read vkCmdCopyBuffer2{,KHR} pCopyBufferInfo->srcBuffer
+afr_read vkCmdCopyBufferToImage srcBuffer
+afr_read vkCmdCopyBufferToImage2{,KHR} pCopyBufferToImageInfo->srcBuffer
+afr_read vkCmdBindIndexBuffer buffer
+afr_read vkCmdBindVertexBuffers pBuffers bindingCount
+afr_read vkCmdBindVertexBuffers2{,EXT} pBuffers bindingCount
+afr_read vkCmdDrawIndirect buffer
+afr_read vkCmdDrawIndexedIndirect buffer
+afr_read vkCmdDispatchIndirect buffer
+afr_read vkCmdDrawIndirectCount{,KHR} buffer
+afr_read vkCmdDrawIndirectCount{,KHR} countBuffer
+afr_read vkCmdDrawIndexedIndirectCount{,KHR} buffer
+afr_read vkCmdDrawIndexedIndirectCount{,KHR} countBuffer
+afr secondaries vkCmdExecuteCommands
+# Ruling 60 (docs/AFR.md 5.4, WDB_AFR_BUFWRITE=both): work that can write a buffer on the GPU in a way the owner route does not
+# replicate makes the command buffer run on both devices: draws and dispatches whose bound pipeline may write a storage (texel)
+# buffer (reflection), could not be reflected, or stores through a device address; transfers the xfer variant leaves out or
+# replays from a source only the owner rendered (image-to-buffer copies, query result copies, buffer markers) into a buffer
+# that is not readback memory (those are P4's); transform feedback.
+afr bufw_bind vkCmdBindPipeline
+afr bufw_draw vkCmdDraw* vkCmdDrawMesh*
+afr bufw_dispatch vkCmdDispatch*
+afr bufw_dst vkCmdCopyImageToBuffer{,2,2KHR} vkCmdCopyQueryPoolResults vkCmdWriteBufferMarker{,2}AMD
+afr bufw_xfb vkCmdBeginTransformFeedbackEXT
+# xfer variant (Stage 2b P3, docs/stage2b/P3-xfer-variant.md 2.2): what the device that skips a frame's render work executes.
+# Barriers and transfers outside render scopes; legacy render passes replayed empty (their attachment layout transitions);
+# query resets and empty begin / end pairs (query availability stays the same on both devices, DECISIONS.md query ruling);
+# debug labels (balanced per queue). Not vkCmdCopyQueryPoolResults, not event commands (their command buffers run in full).
+afr xfer vkCmdPipelineBarrier{,2,2KHR} vkCmdCopyBuffer{,2,2KHR} vkCmdCopyImage{,2,2KHR} vkCmdCopyBufferToImage{,2,2KHR}
+afr xfer vkCmdCopyImageToBuffer{,2,2KHR} vkCmdBlitImage{,2,2KHR} vkCmdResolveImage{,2,2KHR}
+afr xfer vkCmdClearColorImage vkCmdClearDepthStencilImage vkCmdFillBuffer vkCmdUpdateBuffer vkCmdResetQueryPool vkCmdExecuteCommands
+afr xfer_always vkCmdBeginRenderPass{,2,2KHR} vkCmdNextSubpass{,2,2KHR} vkCmdEndRenderPass{,2,2KHR}
+afr xfer_always vkCmdBeginQuery vkCmdEndQuery vkCmdBeginQueryIndexedEXT vkCmdEndQueryIndexedEXT vkCmdWriteTimestamp{,2,2KHR}
+afr xfer_always vkCmd{Begin,End,Insert}DebugUtilsLabelEXT vkCmdDebugMarker{Begin,End,Insert}EXT
+afr none vkCmdDraw* vkCmdDrawMesh* vkCmdDispatch* vkCmdBeginRendering{,KHR} vkCmdClearAttachments vkCmdEndRendering{,KHR}
+afr none vkCmdBind* vkCmdSet* vkCmdPush* vkCmdBeginConditionalRenderingEXT vkCmdEndConditionalRenderingEXT
+afr none vkCmdBeginTransformFeedbackEXT vkCmdEndTransformFeedbackEXT vkCmdResetEvent* vkCmdWaitEvents*
+afr none vkCmdCopyQueryPoolResults vkCmdWriteBufferMarker{,2}AMD
+
+# ---------------------------------------------------------------------------------------------
+# Dependency recon (Stage 2b P5, docs/stage2b/P5-recon.wave1.md section 3.2): what A's pass logs into CbState::dep
+# ---------------------------------------------------------------------------------------------
+dep draw vkCmdDraw vkCmdDrawIndexed vkCmdDrawMeshTasksEXT
+dep dispatch vkCmdDispatch
+# indirect draws and dispatches: as draw / dispatch plus a read of the argument range and of the count
+dep hook vkCmdDrawIndirect vkCmdDrawIndexedIndirect vkCmdDrawIndirectCount{,KHR} vkCmdDrawIndexedIndirectCount{,KHR}
+dep hook vkCmdDrawMeshTasksIndirectEXT vkCmdDrawMeshTasksIndirectCountEXT vkCmdDispatchIndirect vkCmdDrawIndirectByteCountEXT
+# transfers the xfer variant replicates (write origin: replicated unless a source held render data)
+dep xfer vkCmdCopyBuffer{,2,2KHR} vkCmdCopyImage{,2,2KHR} vkCmdCopyBufferToImage{,2,2KHR} vkCmdCopyImageToBuffer{,2,2KHR}
+dep xfer vkCmdBlitImage{,2,2KHR} vkCmdResolveImage{,2,2KHR} vkCmdClearColorImage vkCmdClearDepthStencilImage vkCmdFillBuffer vkCmdUpdateBuffer
+# render-origin writes (critique item 3), render scopes, clears inside them, barriers
+dep hook vkCmdCopyQueryPoolResults vkCmdWriteBufferMarker{,2}AMD
+dep hook vkCmdBeginRendering{,KHR} vkCmdEndRendering{,KHR} vkCmdBeginRenderPass{,2,2KHR} vkCmdEndRenderPass{,2,2KHR} vkCmdClearAttachments
+dep hook vkCmdPipelineBarrier{,2,2KHR} vkCmdWaitEvents{,2,2KHR}
+# bindings that read buffers or say what draws may do
+dep hook vkCmdBindPipeline vkCmdBindVertexBuffers{,2,2EXT} vkCmdBindIndexBuffer{,2,2KHR} vkCmdBindDescriptorSets{,2,2KHR}
+dep hook vkCmdPushDescriptorSet{,KHR,2,2KHR}
+dep hook vkCmdBindTransformFeedbackBuffersEXT vkCmdBeginTransformFeedbackEXT vkCmdEndTransformFeedbackEXT vkCmdBeginConditionalRenderingEXT
+# what Stage 2a's afr both globs force onto both devices: the why bits of cb_both (critique item 4)
+dep hook vkCmdBeginQuery vkCmdBeginQueryIndexedEXT vkCmdEndQuery vkCmdEndQueryIndexedEXT vkCmdResetQueryPool vkCmdWriteTimestamp{,2,2KHR}
+dep hook vkCmdSetEvent{,2,2KHR} vkCmdResetEvent{,2,2KHR}
+dep hook vkCmdExecuteCommands
+# touches no tracked resource (input attachments of subpasses are not tracked)
+dep none vkCmdNextSubpass{,2,2KHR} vkCmdSet[!E]* vkCmdSetExtraPrimitiveOverestimationSizeEXT vkCmdPushConstants* vkCmdEndConditionalRenderingEXT
+dep none vkCmd{Begin,End,Insert}DebugUtilsLabelEXT vkCmdDebugMarker{Begin,End,Insert}EXT
+# the recon's registry of views, framebuffers and render passes (dep.cpp; nothing when WDB_AFR_REPORT is off)
+post_create vkCreateImageView dep_on_create_image_view
+post_create vkCreateFramebuffer dep_on_create_framebuffer
+post_create vkCreateRenderPass dep_on_create_render_pass
+post_create vkCreateRenderPass2 dep_on_create_render_pass2
+post_create vkCreateRenderPass2KHR dep_on_create_render_pass2_khr
+
+# ---- chaos exec (docs/CHAOS_EXEC.md 3.6.4): queue families and memory types B receives under a mismatched pair ----
+# b_family: mapped for B by the generated fixer (hetero_map_family); b_family_barrier: src/dst rewritten (hetero_barrier);
+# b_family_hw / b_memtype_hw: mapped by the hand-written code (documentation; they satisfy the generator's completeness check).
+b_family VkCommandPoolCreateInfo.queueFamilyIndex
+b_family_barrier VkBufferMemoryBarrier VkBufferMemoryBarrier2 VkImageMemoryBarrier VkImageMemoryBarrier2
+b_family_hw VkDeviceQueueCreateInfo.queueFamilyIndex VkDeviceQueueInfo2.queueFamilyIndex vkGetDeviceQueue.queueFamilyIndex
+b_family_hw VkBufferCreateInfo.pQueueFamilyIndices VkImageCreateInfo.pQueueFamilyIndices VkSwapchainCreateInfoKHR.pQueueFamilyIndices
+b_memtype_hw VkMemoryAllocateInfo.memoryTypeIndex
+b_extra {VkGraphicsPipelineCreateInfo,VkComputePipelineCreateInfo} hetero_pipeline_flags
+b_extra VkPipelineCacheCreateInfo hetero_pipeline_cache
+b_extra VkPipelineShaderStageCreateInfo hetero_stage
+post_create vkCreateCommandPool on_create_command_pool

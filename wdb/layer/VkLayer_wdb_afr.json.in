@@ -1,0 +1,20 @@
+{
+  "file_format_version": "1.2.1",
+  "layer": {
+    "name": "VK_LAYER_WDB_afr",
+    "type": "GLOBAL",
+    "library_path": "@WDB_LIBRARY_PATH@",
+    "api_version": "1.4.365",
+    "implementation_version": "1",
+    "description": "Wendys Double Baconator: alternate-frame-rendering layer",
+    "functions": {
+      "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion"
+    },
+    "enable_environment": {
+      "WDB_ENABLE": "1"
+    },
+    "disable_environment": {
+      "WDB_DISABLE": "1"
+    }
+  }
+}

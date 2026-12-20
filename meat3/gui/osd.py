@@ -605,10 +605,23 @@ class OsdPage(QWidget):
     def osd_file(self) -> str:
         return self.mh_osd.text().strip() or self.link.osd.get("file") or mangohud.DEFAULT_OSD_FILE
 
+    def regenerate_if_present(self) -> None:
+        """Rewrite meat3's MangoHud config if the user already has one (frame-generation page: OSD rows switched)."""
+        path = os.path.expanduser(self.mh_path.text().strip() or str(config_dir() / "MangoHud.conf"))
+        if os.path.exists(path):
+            self.generate_mangohud(quiet=True)
+
     def generate_mangohud(self, quiet: bool = False) -> Optional[str]:
         path = os.path.expanduser(self.mh_path.text().strip() or str(config_dir() / "MangoHud.conf"))
         sens = [self.store.sensors.get(i) or {"id": i, "group": "", "label": i} for i in self.items]
         corner = self.style_.corner
+        extra = []
+        try:
+            from meat3.core import framegen as fgcore
+            if fgcore.load()[0].get("osd_generated"):
+                extra = [(label, fgcore.fg_osd_file(), n) for label, n in fgcore.FG_OSD_ROWS]
+        except Exception:
+            extra = []
         try:
             hexc = lambda c: str(c).lstrip("#").upper()[:6]          # noqa: E731
             text = mangohud.generate(sens, hotkey=self.link.osd.get("hotkey", ""), osd_file=self.osd_file(),
@@ -620,7 +633,8 @@ class OsdPage(QWidget):
                                      hotkey_owner=self.mh_owner.currentData(),
                                      # follows the OSD on/off state: MangoHud re-applies no_display on every
                                      # reload, so a forced "hidden" would hide the HUD mid-game on each change
-                                     start_hidden=not self.link.osd.get("enabled", True))
+                                     start_hidden=not self.link.osd.get("enabled", True),
+                                     extra_rows=extra)
             mangohud.write_config(path, text)
         except (OSError, ValueError) as e:
             self.status.emit(f"MangoHud config not written: {e}")

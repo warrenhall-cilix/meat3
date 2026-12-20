@@ -2,25 +2,29 @@
 # Built by .github/workflows/release.yml on every v* tag into the meat3 pacman repository; `makepkg -si`
 # from this directory also works on any Arch-based system with the sources checked out two levels up.
 pkgname=meat3
-pkgver=0.2.0
+pkgver=0.2.0   # makepkg rewrites this line when pkgver() differs (a hand build off a tag): keep it at the latest tag
 pkgrel=1
+_srcroot="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Wendy's Double Baconator layer, built beforehand in the Steam Runtime sniper container (wdb/scripts/build-sniper.sh,
+# done by the release workflow). Without it the package is the plain Python one and stays arch=any.
+_wdb_so="${WDB_PREBUILT:-$_srcroot/wdb/build-sniper/libVkLayer_wdb_afr.so}"
 pkgdesc="Hardware monitor, on-screen display and overclocking tool for Linux (HWiNFO-style)"
-arch=('any')
+if [ -f "$_wdb_so" ]; then arch=('x86_64'); else arch=('any'); fi
 url="https://github.com/warrenhall-cilix/meat3"
 license=('custom')
 depends=('python' 'python-evdev' 'python-psutil' 'lm_sensors' 'i2c-tools' 'smartmontools')
 optdepends=('pyside6: desktop app (meat3)'
             'mangohud: in-game OSD'
+            "vulkan-radeon: RADV driver, needed by Wendy's Double Baconator (two identical AMD GPUs)"
             'python-nvidia-ml-py: NVIDIA GPUs'
             'ryzen_smu-dkms-git: AMD CPU Infinity Fabric / SMU telemetry and overclocking'
             'dkms: meat3_smu kernel module for RDNA4 hidden metrics'
             'zstd: SMU firmware pin on zstd-compressed firmware')
 backup=('etc/meat3/config.json')
+options=('!strip' '!debug')    # the layer is the exact binary that passed wdb/scripts/check-abi.sh; no debug package to split
 install=meat3.install
 source=()
 sha256sums=()
-
-_srcroot="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 pkgver() {
     # the tag the workflow builds from, or the checkout's describe when run by hand
@@ -33,15 +37,19 @@ package() {
     local lib="$pkgdir/usr/lib/meat3"
     install -d "$lib" "$pkgdir/usr/bin" "$pkgdir/usr/lib/systemd/system" "$pkgdir/etc/meat3" \
                "$pkgdir/usr/share/applications" "$pkgdir/usr/share/doc/meat3" "$pkgdir/usr/src/meat3_smu-0.1" \
-               "$pkgdir/usr/lib/modules-load.d" "$pkgdir/usr/share/licenses/meat3"
+               "$pkgdir/usr/lib/modules-load.d" "$pkgdir/usr/lib/tmpfiles.d" "$pkgdir/usr/share/licenses/meat3"
     cp -r "$_srcroot/meat3" "$lib/"
     find "$lib" -name __pycache__ -prune -exec rm -rf {} +
+    # byte code made here belongs to the package: Python run as root would otherwise write __pycache__ files that
+    # pacman does not know, and `pacman -R` would leave /usr/lib/meat3 behind (python is a dependency, so it is here).
+    # The launchers run python -B, so a newer Python minor never writes its own byte code into the package directories.
+    python -m compileall -q -d /usr/lib/meat3/meat3 "$lib/meat3"
     echo "v$pkgver" > "$lib/VERSION"
     # launchers: one per entry point, run from the library directory like the git install's wrappers
     local m
     for m in daemon:meat3d gui:meat3 tui:meat3-tui web:meat3-web cotune:meat3-cotune gputune:meat3-gputune \
-             skutable:meat3-skutable smufw:meat3-smufw fasttiming:meat3-fasttiming stresstest:meat3-stress cpubin:meat3-bin; do
-        printf '#!/bin/sh\ncd /usr/lib/meat3 && exec /usr/bin/python3 -m meat3.%s "$@"\n' "${m%%:*}" > "$pkgdir/usr/bin/${m##*:}"
+             skutable:meat3-skutable smufw:meat3-smufw fasttiming:meat3-fasttiming stresstest:meat3-stress cpubin:meat3-bin baconator:meat3-baconator framegen:meat3-fg; do
+        printf '#!/bin/sh\nMEAT3_CWD="$PWD"; export MEAT3_CWD\ncd /usr/lib/meat3 && exec /usr/bin/python3 -B -m meat3.%s "$@"\n' "${m%%:*}" > "$pkgdir/usr/bin/${m##*:}"
         chmod 755 "$pkgdir/usr/bin/${m##*:}"
     done
     install -m644 "$_srcroot/packaging/meat3d.service" "$_srcroot/packaging/meat3-web.service" "$pkgdir/usr/lib/systemd/system/"
@@ -51,6 +59,18 @@ package() {
     install -m644 "$_srcroot/README.md" "$_srcroot/PROTOCOL.md" "$pkgdir/usr/share/doc/meat3/"
     cp -r "$_srcroot/docs" "$pkgdir/usr/share/doc/meat3/"
     cp -r "$_srcroot/kmod/meat3_smu/." "$pkgdir/usr/src/meat3_smu-0.1/"
+    if [ -f "$_wdb_so" ]; then
+        # system-wide layer; inert until a process sets WDB_ENABLE=1 (the manifest's enable_environment)
+        install -d "$lib/wdb" "$pkgdir/usr/share/vulkan/implicit_layer.d"
+        install -m755 "$_wdb_so" "$lib/wdb/libVkLayer_wdb_afr.so"
+        sed 's|@WDB_LIBRARY_PATH@|/usr/lib/meat3/wdb/libVkLayer_wdb_afr.so|' "$_srcroot/wdb/layer/VkLayer_wdb_afr.json.in" \
+            > "$pkgdir/usr/share/vulkan/implicit_layer.d/VkLayer_wdb_afr.json"
+        chmod 644 "$pkgdir/usr/share/vulkan/implicit_layer.d/VkLayer_wdb_afr.json"
+        install -m644 "$_srcroot/wdb/LICENSE" "$pkgdir/usr/share/licenses/meat3/wdb-LICENSE"
+        install -m644 "$_srcroot/wdb/NOTICE" "$pkgdir/usr/share/licenses/meat3/wdb-NOTICE"
+    fi
     printf 'i2c-dev\nmsr\n' > "$pkgdir/usr/lib/modules-load.d/meat3.conf"
+    # /tmp/meat3 made by root at boot, never aged (pacman's tmpfiles hook creates it at install)
+    install -m644 "$_srcroot/packaging/meat3.tmpfiles" "$pkgdir/usr/lib/tmpfiles.d/meat3.conf"
     [ -f "$_srcroot/LICENSE" ] && install -m644 "$_srcroot/LICENSE" "$pkgdir/usr/share/licenses/meat3/LICENSE" || true
 }

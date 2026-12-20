@@ -1,0 +1,62 @@
+# Chaos exec: how each property / limit member is merged across a mismatched pair (docs/CHAOS_EXEC.md section 4).
+# <Struct>.<member-glob> <rule>; `*` as the struct matches every struct; {a,b} expands. Read by codegen/hetero.py.
+# Rules: a (A's value) | min | max | and | range ([max(lo), min(hi)]) | pick:<least>,...,<most> (enum) | eq (A's when equal, else
+# named in MIRROR_CHAOS_INTERSECT unmerged= and, for an extension-only struct, its extensions hidden) | hide (the struct's extensions
+# are hidden under hetero). Members without a rule take the defaults of section 4.1; a core struct's member without one fails generation.
+
+# ---- VkPhysicalDeviceProperties (4.3) ----
+VkPhysicalDeviceProperties.apiVersion min
+VkPhysicalDeviceProperties.{driverVersion,vendorID,deviceID,deviceType,deviceName,pipelineCacheUUID} a
+
+# ---- VkPhysicalDeviceLimits (4.2): the members the defaults do not cover ----
+VkPhysicalDeviceLimits.sparseAddressSpaceSize min
+VkPhysicalDeviceLimits.timestampComputeAndGraphics and
+VkPhysicalDeviceLimits.timestampPeriod a
+VkPhysicalDeviceLimits.discreteQueuePriorities min
+VkPhysicalDeviceLimits.{strictLines,standardSampleLocations} and
+VkPhysicalDeviceLimits.minMemoryMapAlignment min    # C3: vkMapMemory's pointer comes from A or a page-aligned shadow
+VkPhysicalDeviceSparseProperties.* and
+
+# ---- identity (4.4) ----
+VkPhysicalDeviceIDProperties.* a
+VkPhysicalDeviceVulkan11Properties.{deviceUUID,driverUUID,deviceLUID,deviceNodeMask,deviceLUIDValid} a
+VkPhysicalDeviceDriverProperties.* a
+VkPhysicalDeviceVulkan12Properties.{driverID,driverName,driverInfo,conformanceVersion} a
+*.subgroupSize a
+*.{subgroupQuadOperationsInAllStages,quadOperationsInAllStages} and
+*.pointClippingBehavior a
+*.{denormBehaviorIndependence,roundingModeIndependence} pick:NONE,32_BIT_ONLY,ALL
+*.{defaultRobustnessStorageBuffers,defaultRobustnessUniformBuffers,defaultRobustnessVertexInputs} pick:DISABLED,DEVICE_DEFAULT,ROBUST_BUFFER_ACCESS,ROBUST_BUFFER_ACCESS_2
+*.defaultRobustnessImages pick:DISABLED,DEVICE_DEFAULT,ROBUST_IMAGE_ACCESS,ROBUST_IMAGE_ACCESS_2
+VkPhysicalDeviceVulkan14Properties.{copySrcLayoutCount,pCopySrcLayouts,copyDstLayoutCount,pCopyDstLayouts,optimalTilingLayoutUUID} a
+VkPhysicalDeviceVulkan14Properties.identicalMemoryTypeRequirements and
+VkPhysicalDeviceMaintenance5Properties.{earlyFragmentMultisampleCoverageAfterSampleCounting,earlyFragmentSampleMaskTestBeforeSampleCounting,nonStrictWideLinesUseParallelogram,nonStrictSinglePixelWideLinesUseParallelogram,polygonModePointSize,depthStencilSwizzleOneSupport} eq
+VkPhysicalDeviceVulkan14Properties.{earlyFragmentMultisampleCoverageAfterSampleCounting,earlyFragmentSampleMaskTestBeforeSampleCounting,nonStrictWideLinesUseParallelogram,nonStrictSinglePixelWideLinesUseParallelogram,polygonModePointSize,depthStencilSwizzleOneSupport} eq
+
+# ---- capability booleans the default prefix rule does not recognise (and: the conservative answer) ----
+*.{independentResolveNone,independentResolve,robustBufferAccessUpdateAfterBind,quadDivergentImplicitLod} and
+*.{blockTexelViewCompatibleMultipleLayers,fragmentShadingRateClampCombinerInputs} and
+*.{filterMinmaxSingleComponentFormats,filterMinmaxImageComponentMapping} and
+*.integerDotProduct*Accelerated and
+*.{storageTexelBufferOffsetSingleTexelAlignment,uniformTexelBufferOffsetSingleTexelAlignment} and
+*.{dynamicRenderingLocalReadDepthStencilAttachments,dynamicRenderingLocalReadMultisampledAttachments} and
+VkPhysicalDeviceVulkan11Properties.protectedNoFault a    # protected memory is hidden in mirror mode
+
+# ---- extension property structs (4.4) ----
+VkPhysicalDeviceConservativeRasterizationPropertiesEXT.primitiveOverestimationSize max
+VkPhysicalDeviceConservativeRasterizationPropertiesEXT.{degenerateTrianglesRasterized,degenerateLinesRasterized} eq
+VkPhysicalDeviceConservativeRasterizationPropertiesEXT.{primitiveUnderestimation,conservativePointAndLineRasterization,fullyCoveredFragmentShaderInputVariable,conservativeRasterizationPostDepthCoverage} and
+VkPhysicalDeviceShaderCorePropertiesAMD.* hide          # per-GPU hardware description
+VkPhysicalDeviceShaderCoreProperties2AMD.* hide
+VkPhysicalDeviceFragmentShadingRatePropertiesKHR.maxFragmentShadingRateRasterizationSamples min
+VkPhysicalDeviceFragmentShadingRatePropertiesKHR.{primitiveFragmentShadingRateWithMultipleViewports,layeredShadingRateAttachments,fragmentShadingRateNonTrivialCombinerOps,fragmentShadingRateWithShaderDepthStencilWrites,fragmentShadingRateWithSampleMask,fragmentShadingRateWithShaderSampleMask,fragmentShadingRateWithConservativeRasterization,fragmentShadingRateWithFragmentShaderInterlock,fragmentShadingRateWithCustomSampleLocations,fragmentShadingRateStrictMultiplyCombiner} and
+VkPhysicalDeviceLayeredApiPropertiesListKHR.* a          # describes A's driver stack
+VkPhysicalDeviceMeshShaderPropertiesEXT.prefers* and     # hints, not capabilities
+VkPhysicalDeviceSampleLocationsPropertiesEXT.variableSampleLocations and
+VkPhysicalDeviceTransformFeedbackPropertiesEXT.{transformFeedbackQueries,transformFeedbackStreamsLinesTriangles,transformFeedbackRasterizationStreamSelect,transformFeedbackDraw} and
+VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT.{graphicsPipelineLibraryFastLinking,graphicsPipelineLibraryIndependentInterpolationDecoration} and
+VkPhysicalDeviceMaintenance7PropertiesKHR.{robustFragmentShadingRateAttachmentAccess,separateDepthStencilAttachmentAccess} and
+VkPhysicalDeviceExtendedDynamicState3PropertiesEXT.dynamicPrimitiveTopologyUnrestricted and
+VkPhysicalDeviceFragmentShaderBarycentricPropertiesKHR.triStripVertexOrderIndependentOfProvokingVertex eq
+VkPhysicalDeviceComputeShaderDerivativesPropertiesKHR.meshAndTaskShaderDerivatives and
+VkPhysicalDeviceImageAlignmentControlPropertiesMESA.supportedImageAlignmentMask and   # a mask, never the maximum

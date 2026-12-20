@@ -1,0 +1,6 @@
+Chaos exec unit-test fixtures (docs/CHAOS_EXEC.md appendix A).
+
+rtx5080.h, igpu_owner.h, ext-rtx5080.txt, ext-igpu.txt: generated from the owner's vulkaninfo dumps (RTX 5080 on NVIDIA 615.78.08, the
+Ryzen 9800X3D iGPU on RADV / Mesa 26.2.5) with a small parser of the vulkaninfo text format (VkPhysicalDeviceLimits and the device
+extension list). limits_owner_expected.h: generated from the "Shown" column of docs/CHAOS_EXEC.md 4.2. pairs.h: memory types, queue
+families and identities of appendix A, written by hand.

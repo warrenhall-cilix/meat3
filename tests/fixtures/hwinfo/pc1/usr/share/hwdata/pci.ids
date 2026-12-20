@@ -1,0 +1,28 @@
+# fixture pci.ids
+1002  Advanced Micro Devices, Inc. [AMD/ATI]
+	7550  Navi 48 [Radeon RX 9070/9070 XT]
+		1da2 e490  Sapphire Pulse RX 9070 XT
+	1478  Navi 10 XL Upstream Port of PCI Express Switch
+	1479  Navi 10 XL Downstream Port of PCI Express Switch
+	ab40  Navi 48 HDMI/DP Audio Controller
+1022  Advanced Micro Devices, Inc. [AMD]
+	14ab  Family 17h-19h PCIe GPP Bridge
+	790e  FCH LPC Bridge
+	43f4  800 Series Chipset
+144d  Samsung Electronics Co Ltd
+	a80c  NVMe SSD Controller S4LV008[Pascal]
+	a80a  NVMe SSD Controller PM9A1/PM9A3/980PRO
+8086  Intel Corporation
+	15f3  Ethernet Controller I225-V
+C 01  Mass storage controller
+	08  Non-Volatile memory controller
+		02  NVM Express
+C 03  Display controller
+	00  VGA compatible controller
+		00  VGA controller
+C 04  Multimedia controller
+	03  Audio device
+C 06  Bridge
+	01  ISA bridge
+	04  PCI bridge
+		00  Normal decode

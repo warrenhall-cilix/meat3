@@ -1,0 +1,10 @@
+# isync_probe: cross-device implicit synchronisation on shared memory (ruling 50; pacing-study.md section 14). Linux only.
+get_property(_wdbt_added GLOBAL PROPERTY WDBT_COMMON_ADDED)
+if(NOT _wdbt_added)
+  set_property(GLOBAL PROPERTY WDBT_COMMON_ADDED TRUE)
+  add_subdirectory(${PROJECT_SOURCE_DIR}/tools/common ${PROJECT_BINARY_DIR}/tools/common)
+endif()
+if(NOT TARGET wdb_tools_common)
+  return()
+endif()
+wdbt_add_tool(isync_probe isync_probe.cpp)

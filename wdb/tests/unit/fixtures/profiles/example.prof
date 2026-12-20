@@ -1,0 +1,6 @@
+version 1
+# wdb_smoke afr_accum: the accumulation history, by name and by signature
+image name=wdb_smoke.afr_accum.history policy=transfer
+image sig=2d:B8G8R8A8_UNORM:*:m1:l1:s1:u0x13:f0x0:t0 ord=0 policy=transfer
+image name=wdb_smoke.afr_accum.transient policy=discard
+default policy=tolerate

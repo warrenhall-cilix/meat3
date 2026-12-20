@@ -1,0 +1,19 @@
+#version 450
+// wdb_smoke afr_xqread (pair mode round 1c, G1 / G3): the frame's "conflict" dispatch. It writes the indirect-draw arguments the NEXT
+// frame draws with into a device-local buffer (a buffer the GPU keeps: ruling 60) and stores the same selector into a host-visible
+// storage buffer (a shader store into shared memory: M1R-11 / PMR-8), as Cyberpunk's conflict command buffers do. Every value is a
+// valid draw (6 vertices, 1 instance, firstVertex 0, firstInstance = the selector), so a card that reads stale arguments draws the
+// wrong entry, never a bad one.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Args { uint a[4]; } args;  // device-local: VkDrawIndirectCommand
+layout(set = 0, binding = 1, std430) buffer Hv { uint v[4]; } hv;      // host-visible
+layout(push_constant) uniform PC { uint sel; uint frame; } pc;
+
+void main() {
+    args.a[0] = 6u;
+    args.a[1] = 1u;
+    args.a[2] = 0u;
+    args.a[3] = pc.sel;
+    hv.v[0] = pc.sel;
+    hv.v[1] = pc.frame;
+}

@@ -169,7 +169,7 @@ def generate(sensors: Iterable[dict], hotkey: str = "", osd_file: str = DEFAULT_
              position: str = "top-left", font_size: int = 20, include_fps: bool = True,
              hotkey_owner: str = "mangohud", start_hidden: bool = False,
              text_color: str = "FFFFFF", background_alpha: float = 0.4,
-             background_color: str = "") -> str:
+             background_color: str = "", extra_rows: Iterable[tuple] = ()) -> str:
     """Return a complete MangoHud.conf showing `sensors` (dicts with id/group/label) in order.
 
     hotkey_owner:
@@ -214,6 +214,9 @@ def generate(sensors: Iterable[dict], hotkey: str = "", osd_file: str = DEFAULT_
     for n, (s, lb) in enumerate(zip(sensors, labels), start=1):
         lines.append(f"custom_text={_clean(short_label(lb, keep_gpu_index=multi_gpu))}")
         lines.append(f"exec={exec_command(n, osd_file)}")
+    for label, path, line_no in extra_rows:      # (label, text file, 1-based line) from other writers
+        lines.append(f"custom_text={_clean(label)}")
+        lines.append(f"exec={exec_command(line_no, path)}")
     return "\n".join(lines) + "\n"
 
 

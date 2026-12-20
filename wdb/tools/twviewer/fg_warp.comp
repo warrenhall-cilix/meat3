@@ -1,0 +1,89 @@
+#version 450
+// Frame generation 4/4: the frame at time t (0 < t < 1) between prev and cur. mode 0 (blend): mix(prev, cur, t). mode 1 (block vectors) and
+// 3 (per-pixel vectors from fg_refine): bidirectional warp, prev sampled at p - t*v and cur at p + (1-t)*v, mixed by t; where the two
+// samples disagree strongly the pixel falls back to the nearer real frame (prev for t < 0.5, else cur). mode 4 (--mv-debug): the per-pixel
+// field vf drawn as colour instead of the frame: hue = direction of v (atan2, the full circle; pure cyan = +x, i.e. content moving right), brightness = |v| (saturates at 32 output px), black = no motion, over a dim copy of the newest frame.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D prevTex;
+layout(set = 0, binding = 1) uniform sampler2D curTex;
+layout(rgba8, set = 0, binding = 2) uniform writeonly image2D outImg;
+layout(set = 0, binding = 6) buffer VM { int vm[]; };  // modes 1: the block vectors. Mode 5: the HUD counters, one per output pixel
+layout(set = 0, binding = 7) readonly buffer VF { int vf[]; };
+layout(push_constant) uniform PC { int mode, w, h, hw, hh, bw, bh, curB, blk, rad; float t; } pc;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.w || p.y >= pc.h) return;
+    vec2 size = vec2(pc.w, pc.h);
+    vec2 c = vec2(p) + 0.5;
+    vec4 o;
+    float keep = 1.0;  // the output's alpha: 0 marks a screen-fixed (HUD) pixel, which the late warp (tw.frag) then leaves where it is
+    if (pc.mode == 4) {
+        int k = (p.y * pc.w + p.x) * 2;
+        vec2 v = vec2(vf[k], vf[k + 1]);
+        float hue = atan(v.y, v.x) / 6.2831853 + 0.5;
+        vec3 rgb = clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+        o = vec4(0.25 * texture(curTex, c / size).rgb + 0.75 * rgb * clamp(length(v) / 32.0, 0.0, 1.0), 1.0);
+    } else if (pc.mode == 0) {
+        o = mix(texture(prevTex, c / size), texture(curTex, c / size), pc.t);
+    } else {
+        vec2 v;
+        if (pc.mode == 3 || pc.mode == 5) {
+            int k = (p.y * pc.w + p.x) * 2;
+            v = vec2(vf[k], vf[k + 1]);
+        } else {
+            ivec2 blk = clamp(p / (2 * pc.blk), ivec2(0), ivec2(pc.bw - 1, pc.bh - 1));  // 2x (half res) x blk px blocks
+            v = 2.0 * vec2(vm[(blk.y * pc.bw + blk.x) * 2], vm[(blk.y * pc.bw + blk.x) * 2 + 1]);
+        }
+        vec2 sa = (c - pc.t * v) / size, sb = (c + (1.0 - pc.t) * v) / size;
+        vec4 a = texture(prevTex, sa);
+        vec4 b = texture(curTex, sb);
+        vec4 p0 = texture(prevTex, c / size), c0 = texture(curTex, c / size);
+        // HUD guard. The HUD is drawn after the 3D scene and has no motion vectors: the scene's vector under it would drag it about
+        // (the tester, 2026-12-13: "the hud is fucked"). A pixel that the vector says is moving but that did not change between the two real
+        // frames is screen-fixed (HUD, or a flat area where it makes no difference): it is not warped. The same test at the two sample
+        // positions stops HUD pixels being pulled into the scene next to them. Semi-transparent HUD over a moving scene still changes
+        // and is still warped: that needs the game's HUD-less image, not this.
+        const float still = 0.012;  // mean abs difference, about 3/255
+        bool moving = dot(v, v) > 1.0;
+        bool hud = moving && (dot(abs(p0.rgb - c0.rgb), vec3(1.0 / 3.0)) < still ||
+                              dot(abs(a.rgb - texture(curTex, sa).rgb), vec3(1.0 / 3.0)) < still ||
+                              dot(abs(b.rgb - texture(prevTex, sb).rgb), vec3(1.0 / 3.0)) < still);
+        vec3 d = abs(a.rgb - b.rgb);
+        if (pc.mode == 5) {
+            // The mask for the late warp (tw.frag), which moves the picture by far more than one frame's motion, so the test above
+            // is not enough for it: a flat patch of the scene also "did not change" for a frame, and left unwarped next to warped
+            // neighbours it tears the picture (first try, 2026-12-14). A HUD pixel is one that stayed the same over MANY frames in
+            // which the scene under it moved by at least 4 pixels: a counter per pixel, up by one on such a frame, halved when it
+            // was not, kept while nothing moves. Counted once per source frame, in the t = 0 pass.
+            int idx = p.y * pc.w + p.x;
+            int cnt = vm[idx];
+            if (pc.t == 0.0) {
+                // How fast the scene as a whole moves: the largest of the field at five points away from the bottom right, where a
+                // first-person game holds its tool. The second way to be screen-fixed: the pixel's own vector is (nearly) zero
+                // while the scene turns, which is what the hand-held tool, a cockpit or a visor does; warped with the scene they
+                // tear (seen 2026-12-14).
+                vec2 g = vec2(0.0);
+                ivec2 q[5] = ivec2[5](ivec2(pc.w / 4, pc.h / 4), ivec2(3 * pc.w / 4, pc.h / 4), ivec2(pc.w / 2, pc.h / 8),
+                                      ivec2(pc.w / 8, pc.h / 2), ivec2(pc.w / 2, pc.h / 2));
+                for (int i = 0; i < 5; ++i) {
+                    int kq = (q[i].y * pc.w + q[i].x) * 2;
+                    vec2 gq = vec2(vf[kq], vf[kq + 1]);
+                    if (dot(gq, gq) > dot(g, g)) g = gq;
+                }
+                float g2 = dot(g, g), v2 = dot(v, v);
+                if (g2 >= 16.0) {
+                    // (not for near-black pixels: in a dark scene everything "stays the same", and black left unwarped next to
+                    // warped detail shows as stripes; a HUD's dark outline may turn with the scene instead)
+                    bool same = dot(abs(p0.rgb - c0.rgb), vec3(1.0 / 3.0)) < still && max(p0.r, max(p0.g, p0.b)) > 0.1;
+                    bool fixedPix = (v2 >= 16.0 && same) || v2 < 0.0625 * g2;
+                    cnt = fixedPix ? min(cnt + 1, 64) : cnt / 2;
+                    vm[idx] = cnt;
+                }
+            }
+            keep = cnt >= 12 ? 0.0 : 1.0;
+        }
+        o = hud ? mix(p0, c0, pc.t)
+                : (dot(d, vec3(1.0 / 3.0)) > 0.2) ? (pc.t < 0.5 ? p0 : c0) : mix(a, b, pc.t);
+    }
+    imageStore(outImg, p, vec4(o.rgb, keep));
+}

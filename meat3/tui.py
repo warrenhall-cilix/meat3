@@ -2,10 +2,12 @@
 
     meat3-tui [--socket PATH] [--interval 1.0]
 
-Views: 1 Overview  2 Sensors  3 Cores  4 Overclock      (Tab / Shift-Tab to cycle)
+Views: 1 Overview  2 Sensors  3 Cores  4 Overclock  5 Baconator      (Tab / Shift-Tab to cycle)
 Keys:  ↑↓ PgUp PgDn Home End move   / filter (Sensors)   Enter set control (Overclock)
        a pin / unpin a sensor on the Overview   g pin as graph, or switch value <-> graph
        x unpin   [ ] reorder (Overview)   o toggle OSD   r reset min/max/avg   q quit
+       5 shows Wendy's Double Baconator (the switch, status, pairing, launch options, running games); b turns the
+         master switch On / Off (settings themselves are changed with meat3-baconator or the GUI)
 Pinned sensors are kept in ~/.config/meat3/tui.json.
 """
 from __future__ import annotations
@@ -21,9 +23,10 @@ import socket
 import time
 from typing import Optional
 
+from meat3.baconator import status_lines
 from meat3.core.fmt import NONE_TEXT, format_value
 
-VIEWS = ["Overview", "Sensors", "Cores", "Overclock"]
+VIEWS = ["Overview", "Sensors", "Cores", "Overclock", "Baconator"]
 BLOCKS = " ▏▎▍▌▋▊▉█"
 VBLOCKS = " ▁▂▃▄▅▆▇█"
 GRAPH_H = 3             # rows per pinned graph
@@ -210,6 +213,12 @@ HEADLINES = {
             (r"l3app\.game\.occupancy$", "Game L3", None), (r"mem\.bw_total$", "DRAM bandwidth", None),
             (r"pipe\.ipc$", "IPC", None), (r"pipe\.stall_be$", "Back-end bound", 100),
             (r"pipe\.stall_fe$", "Front-end bound", 100)],
+    # Wendy's Double Baconator (meat3/backends/baconator.py): one card for the layer's statistics
+    "baconator": [(r"games$", "Games running", None), (r"afr$", "AFR on", None),
+                  (r"fps_a$", "GPU A frames/s", None), (r"fps_b$", "GPU B frames/s", None),
+                  (r"handover_p50$", "Handover p50", None), (r"handover_p99$", "Handover p99", None),
+                  (r"handover_fail$", "Failed handovers", None), (r"skipped_pct$", "Skipped by other GPU", 100),
+                  (r"b_degraded$", "GPU B degraded", None)],
 }
 
 
@@ -217,7 +226,9 @@ def prefix_kind(prefix: str) -> str:
     for k in ("amdgpu", "nv", "cpu"):
         if re.match(rf"^{k}\d+$", prefix):
             return k
-    return "net" if prefix == "net" else "other"
+    if prefix in ("net", "baconator"):
+        return prefix
+    return "other"
 
 
 def overview_devices(order: list[str], sensors: dict) -> list[tuple[str, str]]:
@@ -228,7 +239,7 @@ def overview_devices(order: list[str], sensors: dict) -> list[tuple[str, str]]:
         if p not in seen:
             seen.add(p)
             out.append((p, sensors[sid].get("group", p).split("/")[0]))
-    rank = {"nv": 0, "amdgpu": 1, "cpu": 2, "net": 3, "other": 4}
+    rank = {"nv": 0, "amdgpu": 1, "cpu": 2, "net": 3, "baconator": 4, "other": 5}
     return sorted(out, key=lambda d: rank[prefix_kind(d[0])])
 
 
@@ -328,6 +339,8 @@ class Tui:
         self.upd: dict = {}
         self.alerts: list = []
         self.upd_t = 0.0
+        self.bcn: Optional[dict] = None      # last baconator_get body, None until the view has been shown
+        self.bcn_msg = ""                    # why there is none (old daemon, daemon error)
         self._colors()
 
     # ---- colours
@@ -406,6 +419,8 @@ class Tui:
             snap = self.c.call({"cmd": "snapshot"})
             osd = self.c.call({"cmd": "osd_get"})
             self.err = ""
+            if self.view == 4:
+                self.poll_baconator()
         except (OSError, ValueError) as e:
             self.err = f"daemon unreachable ({self.c.path}): {e}"
             self.hello = {}
@@ -428,6 +443,38 @@ class Tui:
                 self.upd = r if r.get("ok") else {}
             except (OSError, ValueError):
                 self.upd = {}
+
+    def poll_baconator(self):
+        """Only while the view is shown: the daemon scans /proc for the layer's games on its own schedule anyway."""
+        try:
+            r = self.c.call({"cmd": "baconator_get"})
+        except (OSError, ValueError) as e:
+            self.bcn, self.bcn_msg = None, f"daemon unreachable: {e}"
+            return
+        if isinstance(r, dict) and r.get("ok"):
+            self.bcn, self.bcn_msg = r, ""
+        else:
+            self.bcn = None
+            msg = str(r.get("msg", "")) if isinstance(r, dict) else ""
+            self.bcn_msg = ("this meat3d does not know Wendy's Double Baconator (update meat3)" if msg.startswith("unknown cmd")
+                            else f"Wendy's Double Baconator: {msg or 'no answer'}")
+
+    def baconator_switch_key(self):
+        """View 5, key b: flip the Baconator's master switch (docs/baconator.md "The switch")."""
+        if self.bcn is None:
+            self.flash(self.bcn_msg or "Wendy's Double Baconator: no answer from the daemon yet")
+            return
+        want = not (self.bcn.get("switch") or {}).get("on")
+        try:
+            r = self.c.call({"cmd": "baconator_switch", "on": want})
+        except (OSError, ValueError) as e:
+            self.flash(str(e))
+            return
+        if isinstance(r, dict) and r.get("ok"):
+            self.bcn = r
+            self.flash("Wendy's Double Baconator: " + str((r.get("switch") or {}).get("line") or ("On" if want else "Off")))
+        else:
+            self.flash("not switched: " + str(r.get("msg", "") if isinstance(r, dict) else "no answer"))
 
     def hotkey_key(self):
         try:
@@ -504,7 +551,9 @@ class Tui:
                     "a add sensors  ") + "Tab views  o OSD  h hotkey  r reset  u update  T theme  q quit",
                 1: "↑↓ PgUp/PgDn move  a pin to Overview  g pin as graph  / filter  Esc clear  o OSD  T theme  q quit",
                 2: "↑↓ scroll  o OSD  r reset  u update  T theme  q quit",
-                3: "↑↓ select  Enter set value  o OSD  u update  T theme  q quit"}[self.view]
+                3: "↑↓ select  Enter set value  o OSD  u update  T theme  q quit",
+                4: "b switch On/Off  ↑↓ PgUp/PgDn scroll (settings: meat3-baconator or the GUI)  o OSD  T theme  q quit"
+                }[self.view]
         status = self.msg if self.msg and time.time() - self.msg_t < 6 else keys
         self.put(h - 1, 0, " " * (w - 1), self.cp["dim"])
         self.put(h - 1, 1, status, self.cp["accent"] if status == self.msg else self.cp["dim"])
@@ -517,8 +566,10 @@ class Tui:
             self.draw_sensors(1, body_h)
         elif self.view == 2:
             self.draw_cores(1, body_h)
-        else:
+        elif self.view == 3:
             self.draw_controls(1, body_h)
+        else:
+            self.draw_baconator(1, body_h)
         self.scr.refresh()
 
     # ---- view 1: overview
@@ -821,6 +872,18 @@ class Tui:
             line = f" {danger} {c.get('label', c['id'])[:58]:<59}{vs:>14}  {rng}"
             self.put(y, 1, line.ljust(w - 2), attr | (self.cp["warn"] if c.get("danger", 0) >= 2 and not selected else 0))
 
+    # ---- view 5: Wendy's Double Baconator (read-only)
+    def draw_baconator(self, top, height):
+        if self.bcn is None:
+            self.put(top + 1, 2, self.bcn_msg or "asking the daemon…", self.cp["dim"])
+            return
+        attrs = {"head": self.cp["accent"] | curses.A_BOLD, "dim": self.cp["dim"], "ok": self.cp["ok"],
+                 "warn": self.cp["warn"], "accent": self.cp["accent"], "text": 0}
+        lines = status_lines(self.bcn)
+        self.scroll[4] = max(0, min(self.scroll[4], len(lines) - height))
+        for row, (style, text) in enumerate(lines[self.scroll[4]: self.scroll[4] + height]):
+            self.put(top + row, 1, text, attrs.get(style, 0))
+
     # ---- input
     def prompt(self, text: str, initial: str = "") -> Optional[str]:
         h, w = self.scr.getmaxyx()
@@ -951,12 +1014,18 @@ class Tui:
                 pass
             self.flash(f"{self.theme} theme (T toggles; MEAT3_TUI_THEME or --theme to force)")
             return True
-        if ch in ("1", "2", "3", "4"):
+        if ch in ("1", "2", "3", "4", "5"):
             self.view = int(ch) - 1
+            if self.view == 4 and v != 4:
+                self.poll_baconator()
         elif ch == "\t":
             self.view = (v + 1) % len(VIEWS)
+            if self.view == 4:
+                self.poll_baconator()
         elif ch == curses.KEY_BTAB:
             self.view = (v - 1) % len(VIEWS)
+            if self.view == 4:
+                self.poll_baconator()
         elif ch == "o":
             try:
                 r = self.c.call({"cmd": "osd_toggle"})
@@ -969,6 +1038,8 @@ class Tui:
                 self.flash("min/max/avg reset" if r.get("ok") else r.get("msg", ""))
             except (OSError, ValueError) as e:
                 self.flash(str(e))
+        elif ch == "b" and v == 4:
+            self.baconator_switch_key()
         elif ch == "u":
             self.update_key()
         elif ch in ("G", "D") and self.alerts:

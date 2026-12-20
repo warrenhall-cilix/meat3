@@ -1,0 +1,34 @@
+#version 450
+// Frame generation, quality 3: per-pixel refinement at full resolution. Starts from the block vector (doubled to full-resolution pixels)
+// and tries +-2 px around it, cost = luma difference of prev at p - t*v and cur at p + (1-t)*v over a 3x3 window (bilinear taps).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D prevTex;
+layout(set = 0, binding = 1) uniform sampler2D curTex;
+layout(set = 0, binding = 6) readonly buffer VM { int vm[]; };
+layout(set = 0, binding = 7) writeonly buffer VF { int vf[]; };
+layout(push_constant) uniform PC { int mode, w, h, hw, hh, bw, bh, curB, blk, rad; float t; } pc;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.w || p.y >= pc.h) return;
+    vec2 size = vec2(pc.w, pc.h);
+    vec2 c = vec2(p) + 0.5;
+    ivec2 blk = clamp(p / (2 * pc.blk), ivec2(0), ivec2(pc.bw - 1, pc.bh - 1));
+    ivec2 v0 = 2 * ivec2(vm[(blk.y * pc.bw + blk.x) * 2], vm[(blk.y * pc.bw + blk.x) * 2 + 1]);
+    float bestCost = 1e9;
+    ivec2 bestV = v0;
+    for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) {
+            vec2 v = vec2(v0 + ivec2(dx, dy));
+            float cost = 0.002 * float(abs(dx) + abs(dy));
+            for (int j = -1; j <= 1; ++j)
+                for (int i = -1; i <= 1; ++i) {
+                    vec2 q = c + vec2(i, j);
+                    cost += abs(luma(texture(prevTex, (q - pc.t * v) / size).rgb) - luma(texture(curTex, (q + (1.0 - pc.t) * v) / size).rgb));
+                }
+            if (cost < bestCost) { bestCost = cost; bestV = v0 + ivec2(dx, dy); }
+        }
+    int o = (p.y * pc.w + p.x) * 2;
+    vf[o] = bestV.x;
+    vf[o + 1] = bestV.y;
+}

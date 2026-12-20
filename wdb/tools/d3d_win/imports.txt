@@ -1,0 +1,5 @@
+kernel32.dll GetStdHandle WriteFile ExitProcess GetCommandLineA GetModuleHandleA CreateEventA WaitForSingleObject GetTickCount64 GetCurrentProcess TerminateProcess
+user32.dll RegisterClassExA CreateWindowExA ShowWindow DefWindowProcA PeekMessageA TranslateMessage DispatchMessageA wvsprintfA
+d3d11.dll D3D11CreateDeviceAndSwapChain
+d3d12.dll D3D12CreateDevice D3D12SerializeRootSignature
+dxgi.dll CreateDXGIFactory1

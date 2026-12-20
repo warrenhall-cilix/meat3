@@ -1303,6 +1303,16 @@ class AmdGpuBackend(Backend):
     # ---- apply -----------------------------------------------------------------------
 
     def _apply_clock_pin(self, meta: dict, mhz: int) -> tuple[bool, str]:
+        guard = getattr(self, "pin_guard", None)     # meat3d: the Baconator's clock hold (core/clockhold.py pin_change)
+        if guard is None:
+            return self._set_clock_pin(meta, mhz)
+        with guard() as held:
+            if held:
+                return False, ("the Baconator's clock hold has this card at performance level high: switch the hold "
+                               "off before changing the clock pin (a level change clears the pin)")
+            return self._set_clock_pin(meta, mhz)
+
+    def _set_clock_pin(self, meta: dict, mhz: int) -> tuple[bool, str]:
         if mhz == 0:
             return self._unpin_clock(meta["level_path"])
         if mhz < meta["lo"]:

@@ -1,0 +1,1 @@
+{"Devices": [{"Name": "System Firmware", "Vendor": "FakeBoard Inc", "Version": "F12a", "Plugin": "uefi_capsule", "Flags": "updatable"}, {"Name": "Fake 990 PRO", "Vendor": "Fake Samsung", "Version": "4B2QJXD7", "Plugin": "nvme", "Serial": "FAKESERIAL"}]}
