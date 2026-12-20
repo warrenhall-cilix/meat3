@@ -217,6 +217,8 @@ PYEOF
     check "check: up to date, folder gone" bash -c "$(declare -f upd); upd | tee $OUT/d4h-check0 | grep -qx 'behind=0 error='"
     ( cd /home/tester/other && git pull -q && echo "# e2e own clone" >> README.md && git commit -qam "e2e: own clone" && git push -q origin main )
     check "check: a commit that is not released is not offered" bash -c "$(declare -f upd); upd | grep -qx 'behind=0 error='"
+    ( cd /home/tester/other && git tag v69.420 && git push -q origin v69.420 )          # the master pointer: never offered
+    check "check: the master pointer v69.420 is not a release" bash -c "$(declare -f upd); upd | grep -qx 'behind=0 error='"
     ( cd /home/tester/other && git tag v0.3.1 && git push -q origin v0.3.1 )
     check "check: sees the new release" bash -c "$(declare -f upd); upd | tee $OUT/d4h-check1 | grep -qx 'behind=1 error='"
     sudo env -u SUDO_USER bash -c "cd / && /opt/meat3/update.sh /var/lib/meat3/src" >"$OUT/d4h2.log" 2>&1 && ok "update exit 0" || { bad "update exited $?"; tail -30 "$OUT/d4h2.log"; }

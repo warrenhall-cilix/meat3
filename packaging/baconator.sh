@@ -184,7 +184,7 @@ bcn_fetch() {      # bcn_fetch URL FILE
 bcn_prebuilt() {      # sets BCN_SO on success
     local tag base kit tmp member want got
     [[ "${MEAT3_BCN_ARCH:-$(uname -m)}" == x86_64 ]] || { echo "   prebuilt kit is x86_64 only"; return 1; }
-    tag="$("${GIT[@]}" describe --exact-match --tags --match 'v*' HEAD 2>/dev/null || true)"
+    tag="$("${GIT[@]}" describe --exact-match --tags --match 'v*.*.*' HEAD 2>/dev/null || true)"
     if [[ -z "$tag" ]]; then
         echo "   this checkout is not at a release tag (${VER:-unknown}), so there is no matching prebuilt kit"
         return 1
