@@ -84,8 +84,11 @@ jobs:
           fi
       - name: add package to the repository
         run: |
-          cp packaging/arch/*.pkg.tar.zst repo/arch/
-          cd repo/arch && repo-add -R meat3.db.tar.gz ./*.pkg.tar.zst
+          # only the package just built: the folder also holds older packages (gh-pages keeps files), and adding
+          # those again makes repo-add refuse ("newer version already present") or trip over files -R removed
+          pkg=$(basename packaging/arch/*.pkg.tar.zst)
+          cp "packaging/arch/$pkg" repo/arch/
+          cd repo/arch && repo-add -R meat3.db.tar.gz "./$pkg"
           ls -la
       - name: publish repository (gh-pages)
         uses: peaceiris/actions-gh-pages@v4
