@@ -9,6 +9,9 @@ on:
   workflow_call:
     inputs:
       tag: {type: string, required: true}
+  workflow_dispatch:          # build a release again for an existing tag (the workflow file from master, the code from the tag)
+    inputs:
+      tag: {type: string, required: true, description: 'existing vX.Y.Z tag'}
 permissions:
   contents: write
   pages: write
@@ -65,7 +68,8 @@ jobs:
       - name: build package
         run: |
           cd packaging/arch
-          sudo -u build makepkg -f --noconfirm
+          # -d: the runtime dependencies (python-evdev, lm_sensors, ...) are for the machine that installs it, not this one
+          sudo -u build makepkg -f -d --noconfirm
           ls -la ./*.pkg.tar.zst
       - name: fetch current repository
         run: |
