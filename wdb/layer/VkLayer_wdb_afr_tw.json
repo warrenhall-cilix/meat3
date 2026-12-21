@@ -1,0 +1,12 @@
+{
+  "file_format_version": "1.2.1",
+  "layer": {
+    "name": "VK_LAYER_WDB_afr_tw",
+    "type": "GLOBAL",
+    "library_path": "./libVkLayer_wdb_afr.so",
+    "api_version": "1.4.365",
+    "implementation_version": "1",
+    "description": "meat3 frame generation: hands the game's pictures and motion data to the second card (WDB_TW_EXPORT=1)",
+    "functions": { "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion" }
+  }
+}

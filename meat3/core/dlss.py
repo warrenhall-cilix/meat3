@@ -13,15 +13,18 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-ALLOWED = ("nvngx_dlss.dll", "nvngx_dlssg.dll", "nvngx_dlssd.dll")
+ALLOWED = ("nvngx_dlss.dll", "_nvngx.dll", "nvngx_dlssg.dll", "nvngx_dlssd.dll")
 # What each file is for, and whether meat3 needs it: (short purpose, required for "Use DLSS").
 PURPOSE = {
     "nvngx_dlss.dll": ("DLSS upscaling. Required for \"Use DLSS\", and so for motion vectors and Reflex.", True),
+    "_nvngx.dll": ("NVIDIA's NGX core: loads the file above. Required for motion vectors.", True),
     "nvngx_dlssd.dll": ("DLSS Ray Reconstruction. Optional: only for games that offer that setting.", False),
     "nvngx_dlssg.dll": ("NVIDIA's own frame generation. Optional: meat3's frame generation does not use it.", False),
 }
-WHERE = ("Where to find them: in the folder of any game that supports DLSS (search the game's files for nvngx_dlss.dll). "
-         "Only nvngx_dlss.dll is required.")
+WHERE = ("nvngx_dlss.dll is in the folder of any game that supports DLSS (search the game's files); version 310.7.0 is the tested one, "
+         "older than 310 does not work. _nvngx.dll (with the underscore) is part of NVIDIA's graphics driver: open the Windows driver "
+         "you downloaded from NVIDIA with an archive program and take it from the Display.Driver folder. The other files are optional.")
+TESTED = {"nvngx_dlss.dll": "310.7.0.0"}
 MAX_SIZE = 200 * 1024 * 1024
 _FFI_SIG = bytes.fromhex("BD04EFFE")
 _CHUNK = 1 << 20

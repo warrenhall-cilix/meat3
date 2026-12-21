@@ -11,6 +11,10 @@
 #                   else a native build); without either flag it is installed when two or more discrete AMD GPUs are present
 #                   or when it is already installed, so updates keep it
 #   --no-baconator  neither install nor update the layer (an installed one is left alone; --uninstall removes it)
+#   --framegen      install frame generation on the second GPU (the Framenator tab) in /usr/local/lib/meat3-fg; without
+#                   either flag it is installed on a desktop with two or more graphics cards, or when it is already installed
+#   --no-framegen   neither install nor update it
+#   --framegen-motion  also download the files that get a game's motion data out of it (d4r, 176 MB; also a button in the tab)
 set -euo pipefail
 if [[ $EUID -eq 0 ]] && ! command -v sudo >/dev/null; then sudo() { "$@"; }; fi   # e.g. Proxmox as root
 PREFIX=/opt/meat3
@@ -18,6 +22,8 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 USER_NAME="${SUDO_USER:-${USER:-$(id -un)}}"
 # shellcheck source=packaging/baconator.sh
 . "$SRC/packaging/baconator.sh"
+# shellcheck source=packaging/framegen.sh
+. "$SRC/packaging/framegen.sh"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
     for u in meat3-web.service meat3d.service; do      # one at a time: a missing unit fails the whole call
@@ -26,6 +32,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     sudo rm -rf "$PREFIX" /var/lib/meat3/src /etc/systemd/system/meat3d.service /etc/systemd/system/meat3-web.service /usr/local/bin/meat3-web /usr/local/bin/meat3 /usr/local/bin/meat3d /usr/local/bin/meat3-cotune /usr/local/bin/meat3-tui \
         /usr/local/bin/meat3-gputune /usr/local/bin/meat3-skutable /usr/local/bin/meat3-smufw /usr/local/bin/meat3-fasttiming /usr/local/bin/meat3-stress /usr/local/bin/meat3-bin /usr/local/bin/meat3-baconator /usr/local/bin/meat3-fg /usr/share/applications/meat3.desktop /etc/modules-load.d/meat3-smu.conf /etc/tmpfiles.d/meat3.conf
     bcn_uninstall
+    fg_uninstall "$USER_NAME"
     if command -v dkms >/dev/null && dkms status meat3_smu 2>/dev/null | grep -q meat3_smu; then
         sudo dkms remove meat3_smu/0.1 --all || true
     fi
@@ -48,6 +55,11 @@ DESKTOP=1
 WANT_BCN=auto
 [[ " $* " == *" --baconator "* ]] && WANT_BCN=1
 [[ " $* " == *" --no-baconator "* ]] && WANT_BCN=0
+WANT_FG=auto
+[[ " $* " == *" --framegen "* ]] && WANT_FG=1
+[[ " $* " == *" --no-framegen "* ]] && WANT_FG=0
+WANT_FG_MOTION=0
+[[ " $* " == *" --framegen-motion "* ]] && WANT_FG_MOTION=1
 # A layer or kit given in MEAT3_BCN_KIT / MEAT3_BCN_SO that cannot be used stops the install before anything is changed.
 bcn_preflight "$WANT_BCN" || exit 1
 NO_DEPS=0
@@ -218,6 +230,8 @@ fi
 # very end only when --baconator was given). Done before the daemon restarts so that it sees the layer at start.
 BCN_RC=0
 bcn_install "$WANT_BCN" || BCN_RC=$?
+# Frame generation, the same way: optional, a failure never stops the install
+fg_install "$WANT_FG" "$WANT_FG_MOTION" || BCN_RC=1
 
 # /tmp/meat3 made by root at every boot and never aged (see the file); meat3d also moves aside one it did not make
 sudo install -m644 "$SRC/packaging/meat3.tmpfiles" /etc/tmpfiles.d/meat3.conf
@@ -256,4 +270,5 @@ fi
 echo "Done. Log out and back in once (group membership), then run: meat3"
 echo "OSD hotkey: Right Ctrl + F12. In-game overlay: see README (MangoHud)."
 if bcn_installed; then echo "Wendy's Double Baconator: installed. Launch options: meat3-baconator launch  (docs/baconator.md)"; fi
+if fg_installed; then echo "Frame generation (Framenator tab): installed in $FG_ROOT. Check it with: meat3-fg doctor"; fi
 exit "$BCN_RC"

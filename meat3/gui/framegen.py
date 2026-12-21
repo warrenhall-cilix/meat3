@@ -9,12 +9,14 @@ import html
 import os
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
+import threading
+
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSlider, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QApplication)
 
-from meat3.core import dlss, framegen, steam
+from meat3.core import dlss, framegen, mvfetch, mvkit, steam
 
 TITLE = "Framenator"            # the tab's name (the tester, 2026-12-19: a play on Baconator); the feature is still "frame generation" in text
 VIEWER, LAYER_DIR = framegen.VIEWER, framegen.LAYER_DIR
@@ -22,8 +24,10 @@ BRIDGE, HELPER_DIR = framegen.BRIDGE, framegen.HELPER_DIR
 GENERATORS = (("builtin", "meat3 (2× to 25×)"),
               ("amd", "AMD FSR 4 (trained model, needs DLSS + motion vectors)"))
 AMD_MULT_TIP = "AMD's generator makes one in-between frame: 2×"
-AMD_NOTE = ("The three AMD files are AMD's own and are not included with meat3. GE-Proton downloads them when a game "
-            "is started once with PROTON_FSR4_UPGRADE=1.")
+PARTS_TIP = ("Runs meat3's update, which installs meat3's own frame generation programs and AMD's two FSR 4 files "
+             "(downloaded from AMD and checked). meat3d restarts at the end.")
+MOTION_NOTE = (f"Games give their motion data through d4r (GPL-3.0, github.com/countervolts/d4r), version {mvfetch.VERSION}, "
+               f"downloaded from its own page: {mvfetch.SIZE_TEXT}. It also needs NVIDIA's nvngx_dlss.dll and _nvngx.dll below.")
 AUTO = ""   # item data of the "Automatic" entry
 AMBER = "#d9a000"
 
@@ -62,6 +66,8 @@ class FrameGenPage(QWidget):
     status = Signal(str)
     open_experimental = Signal()
     osd_rows_changed = Signal()      # the "generated frames on the OSD" box changed: MangoHud's config needs regenerating
+    install_requested = Signal()     # "Install missing parts": the window runs meat3's update (packaging/framegen.sh)
+    _motion_done = Signal(str)
 
     def __init__(self, gpus: Optional[list] = None, config_path: Optional[str] = None,
                  dlss_dir: Optional[str] = None, gated: bool = False):
@@ -80,6 +86,8 @@ class FrameGenPage(QWidget):
         self.gpus = [g for g in gpus if isinstance(g, dict) and g.get("pci")]
         self.settings = framegen.defaults()
         self._load_note = ""
+        self._motion_progress = -1       # bytes so far while downloading, else -1
+        self._motion_done.connect(self._motion_finished)
 
         outer = QVBoxLayout(self)
         self.stack = QStackedWidget()
@@ -143,15 +151,6 @@ class FrameGenPage(QWidget):
             self.cmb_gen.addItem(label, key)
         self.cmb_gen.currentIndexChanged.connect(self._changed)
         f.addRow("Generator", self.cmb_gen)
-        self.lst_amd = QTableWidget(0, 3)
-        self._style_table(self.lst_amd, ["File", "What it is for", "Status"])
-        self.lst_amd.setVisible(False)
-        f.addRow(self.lst_amd)
-        self.lbl_amd_note = QLabel(AMD_NOTE)
-        self.lbl_amd_note.setWordWrap(True)
-        self.lbl_amd_note.setStyleSheet("color: grey;")
-        self.lbl_amd_note.setVisible(False)
-        f.addRow(self.lbl_amd_note)
         self.chk_enabled = self._check("Enable frame generation")
         f.addRow(self.chk_enabled)
         self.cmb_fg = self._gpu_combo()
@@ -186,6 +185,34 @@ class FrameGenPage(QWidget):
         for c in (self.chk_mv, self.chk_reflex, self.chk_warp, self.chk_vrr, self.chk_cap, self.chk_osd):
             f.addRow(c)
         v.addWidget(g)
+
+        sg = QGroupBox("Setup")
+        sv = QVBoxLayout(sg)
+        self.lbl_parts = QLabel("")
+        self.lbl_parts.setWordWrap(True)
+        sv.addWidget(self.lbl_parts)
+        h = QHBoxLayout()
+        self.btn_parts = QPushButton("Install missing parts")
+        self.btn_parts.setToolTip(PARTS_TIP)
+        self.btn_parts.clicked.connect(self._install_parts)
+        h.addWidget(self.btn_parts)
+        self.btn_proton = QPushButton("Get Proton Experimental")
+        self.btn_proton.setToolTip("AMD's FSR 4 model comes with Proton Experimental (free). This opens its install in Steam.")
+        self.btn_proton.clicked.connect(self._get_proton)
+        h.addWidget(self.btn_proton)
+        h.addStretch(1)
+        sv.addLayout(h)
+        self.lbl_motion = QLabel("")
+        self.lbl_motion.setWordWrap(True)
+        sv.addWidget(self.lbl_motion)
+        h = QHBoxLayout()
+        self.btn_motion = QPushButton(f"Download motion data ({mvfetch.SIZE // 10**6} MB)")
+        self.btn_motion.setToolTip(MOTION_NOTE)
+        self.btn_motion.clicked.connect(self._download_motion)
+        h.addWidget(self.btn_motion)
+        h.addStretch(1)
+        sv.addLayout(h)
+        v.addWidget(sg)
 
         d = _DropGroup("DLSS (your own NVIDIA files)")
         d.dropped.connect(self.import_paths)
@@ -295,9 +322,7 @@ class FrameGenPage(QWidget):
         amd = self._generator() == "amd"
         self.sld_mult.setEnabled(not amd)
         self.sld_mult.setToolTip(AMD_MULT_TIP if amd else "")
-        self.lst_amd.setVisible(amd)
-        self.lbl_amd_note.setVisible(amd)
-        self.refresh_amd_files()
+        self.refresh_parts()
 
     def _generator(self) -> str:
         return self.cmb_gen.currentData() or "builtin"
@@ -305,20 +330,76 @@ class FrameGenPage(QWidget):
     def _prefix_dir(self) -> str:
         return os.path.join(framegen.state_dir(), "fghelper-prefix")
 
-    def refresh_amd_files(self) -> None:
+    def refresh_parts(self) -> None:
+        """One line per thing still to do, each with its button; nothing about single files."""
+        amd = self._generator() == "amd"
         try:
-            rows = framegen.amd_files(HELPER_DIR, self._prefix_dir())
+            missing = framegen.missing_parts(amd)
+            proton = framegen.find_proton(os.environ) if amd else ""
+            model = framegen.find_model(os.environ, proton, HELPER_DIR, self._prefix_dir()) if amd else "-"
+            motion_todo = mvkit.missing(self._dir()) if self.chk_mv.isChecked() else []
+            kit = mvkit.kit_dir()
         except Exception as e:
-            self.status.emit(f"cannot check AMD's files: {e}")
-            rows = []
-        t = self.lst_amd
-        t.setRowCount(len(rows))
-        for i, r in enumerate(rows):
-            for j, text in enumerate((r["name"], r["purpose"], "Installed" if r["present"] else "Missing (required)")):
-                t.setItem(i, j, QTableWidgetItem(text))
-        t.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        rh = t.verticalHeader().defaultSectionSize()
-        t.setFixedHeight(t.horizontalHeader().height() + rh * len(rows) + 2 * t.frameWidth() + 2)
+            missing, model, motion_todo, kit = [f"check failed: {e}"], "-", [], ""
+        if missing:
+            self.lbl_parts.setText("Some parts of frame generation are not installed yet. Press \"Install missing parts\".")
+        elif amd and not model:
+            self.lbl_parts.setText("AMD's FSR 4 model is missing: it comes with Proton Experimental. Press \"Get Proton Experimental\", "
+                                   "let Steam install it, then come back.")
+        else:
+            self.lbl_parts.setText("All parts are installed.")
+        self.btn_parts.setVisible(bool(missing))
+        self.btn_proton.setVisible(not missing and amd and not model)
+        if self._motion_progress >= 0:
+            text = f"Downloading motion data: {self._motion_progress * 100 // mvfetch.SIZE}%"
+        elif not self.chk_mv.isChecked():
+            text = ""
+        elif not kit:
+            text = "Motion data files: not downloaded yet. " + MOTION_NOTE
+        elif motion_todo:
+            text = "Motion data files: downloaded. Still to do: " + "; ".join(motion_todo)
+        else:
+            text = f"Motion data files: ready (d4r {mvfetch.VERSION})."
+        self.lbl_motion.setText(text)
+        self.lbl_motion.setVisible(bool(text))
+        self.btn_motion.setVisible(self.chk_mv.isChecked() and not kit and self._motion_progress < 0)
+
+    def _install_parts(self) -> None:
+        self.btn_parts.setEnabled(False)
+        self.install_requested.emit()
+
+    def _get_proton(self) -> None:
+        problem = steam.open_link("install", steam.PROTON_EXPERIMENTAL)
+        self.status.emit(problem or "Steam asked to install Proton Experimental")
+
+    def _download_motion(self) -> None:
+        if self._motion_progress >= 0:
+            return
+        self._motion_progress = 0
+        self.btn_motion.setVisible(False)
+
+        def progress(n):
+            self._motion_progress = n
+
+        def work():
+            try:
+                why = mvfetch.install(mvkit.user_kit(), progress=progress)
+            except Exception as e:      # never into Qt's event loop
+                why = str(e)
+            self._motion_done.emit(why)
+
+        threading.Thread(target=work, name="mvfetch", daemon=True).start()
+        self._motion_timer = QTimer(self)
+        self._motion_timer.timeout.connect(self.refresh_parts)
+        self._motion_timer.start(500)
+
+    def _motion_finished(self, why: str) -> None:
+        self._motion_progress = -1
+        if getattr(self, "_motion_timer", None):
+            self._motion_timer.stop()
+        self.status.emit(f"Motion data files: {why}" if why else "Motion data files downloaded")
+        self.refresh_parts()
+        self.refresh_status()
 
     def _changed(self, *_a) -> None:
         if self._loading:

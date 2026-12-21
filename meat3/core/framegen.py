@@ -10,12 +10,25 @@ import shutil
 import tempfile
 from typing import Optional
 
-VIEWER = os.environ.get("MEAT3_FG_VIEWER") or "/usr/lib/meat3/wdb/twviewer"  # the override is for testing an uninstalled build
-LAYER_DIR = os.environ.get("MEAT3_FG_LAYER_DIR") or "/usr/lib/meat3/wdb/layers"
-BRIDGE = os.environ.get("MEAT3_FG_BRIDGE") or "/usr/lib/meat3/wdb/fgbridge"          # AMD generator: the frame bridge
-HELPER_DIR = os.environ.get("MEAT3_FG_HELPER_DIR") or "/usr/lib/meat3/wdb/fghelper"  # AMD generator: fghelper.exe and its DLLs
-XPASS = os.environ.get("MEAT3_FG_XPASS") or "/usr/lib/meat3/wdb/xpass"
-KWIN_SCRIPT = os.environ.get("MEAT3_FG_KWIN_SCRIPT") or "/usr/lib/meat3/wdb/fgh-above.js"
+ROOTS = ("/usr/local/lib/meat3-fg", "/usr/lib/meat3/wdb")      # packaging/framegen.sh; the Arch package
+
+
+def place(env: str, name: str, roots=ROOTS) -> str:
+    """Where a part of the frame generation set is: the environment variable (for testing an uninstalled build), else the first
+    place that has it, else where the installer would put it."""
+    own = os.environ.get(env)
+    if own:
+        return own
+    found = [p for p in (os.path.join(r, name) for r in roots) if os.path.exists(p)]
+    return found[0] if found else os.path.join(roots[0], name)
+
+
+VIEWER = place("MEAT3_FG_VIEWER", "twviewer")
+LAYER_DIR = place("MEAT3_FG_LAYER_DIR", "layers")
+BRIDGE = place("MEAT3_FG_BRIDGE", "fgbridge")          # AMD generator: the frame bridge
+HELPER_DIR = place("MEAT3_FG_HELPER_DIR", "fghelper")  # AMD generator: fghelper.exe and its DLLs
+XPASS = place("MEAT3_FG_XPASS", "xpass")
+KWIN_SCRIPT = place("MEAT3_FG_KWIN_SCRIPT", "fgh-above.js")
 
 GENERATORS = ("builtin", "amd")
 
@@ -328,8 +341,8 @@ def viewer_argv(s: dict, fg_pci: str, *, viewer: str, display: int = 0, follow_t
     return argv
 
 
-def amd_files(helper_dir: str, prefix_dir: str) -> list:
-    """The files AMD's generator needs and whether each is present."""
+def amd_files(helper_dir: str, prefix_dir: str, model: str = "") -> list:
+    """The files AMD's generator needs and whether each is present. model: what find_model() gave."""
     def has(*paths):
         return any(os.path.isfile(p) for p in paths)
     h = lambda n: os.path.join(helper_dir, n)
@@ -341,15 +354,68 @@ def amd_files(helper_dir: str, prefix_dir: str) -> list:
         {"name": "amd_fidelityfx_framegeneration_dx12.dll", "present": has(h("amd_fidelityfx_framegeneration_dx12.dll")),
          "purpose": "AMD frame generation library"},
         {"name": "amdxcffx64.dll",
-         "present": has(os.path.join(prefix_dir or "", "pfx", "drive_c", "windows", "system32", "amdxcffx64.dll"),
-                        h("amdxcffx64.dll")),
+         "present": bool(model) or has(_prefix_model(prefix_dir), h(MODEL)),
          "purpose": "AMD's trained FSR 4 model"},
     ]
 
 
+MODEL = "amdxcffx64.dll"        # AMD's trained FSR 4 model
+
+
+def _prefix_model(prefix_dir: str) -> str:
+    return os.path.join(prefix_dir or "", "pfx", "drive_c", "windows", "system32", MODEL)
+
+
+def _steam_root(env) -> str:
+    return env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.expanduser("~/.local/share/Steam")
+
+
+def _steam_protons(env) -> list:
+    """Valve's own Protons that bring the model (Proton Experimental), in every Steam library."""
+    from meat3.core import steam
+    roots = (_steam_root(env),) + (() if env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") else steam.ROOTS)
+    return [d for lib in steam.libraries(roots) for d in sorted(glob.glob(os.path.join(glob.escape(lib), "steamapps", "common", "Proton*")))
+            if os.path.isfile(os.path.join(d, "contrib", MODEL))]
+
+
+def find_model(env, proton_dir: str, helper_dir: str, prefix_dir: str) -> str:
+    """Path of amdxcffx64.dll, or "". GE-Proton does not fetch it for the helper (its fixes do not run there: "Skipping upscaler setup"
+    in fg-helper.log, 2026-12-20), so a Proton Experimental anywhere in Steam serves every Proton."""
+    for p in [os.path.join(helper_dir, MODEL), _prefix_model(prefix_dir), os.path.join(proton_dir or "/nonexistent", "contrib", MODEL)] \
+            + [os.path.join(d, "contrib", MODEL) for d in _steam_protons(env)]:
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def helper_run_dir(helper_dir: str, model: str) -> str:
+    """The folder the helper runs in. It writes its log and shader cache there and looks for the model next to itself, so an
+    installed (read-only) set is run from a folder of the user's; link_helper() fills that."""
+    if not model or (os.path.dirname(model) == helper_dir and os.access(helper_dir, os.W_OK)):
+        return helper_dir
+    return os.path.join(state_dir(), "fghelper")
+
+
+def link_helper(helper_dir: str, model: str, run_dir: str) -> None:
+    if run_dir == helper_dir:
+        return
+    os.makedirs(run_dir, exist_ok=True)
+    want = {n: os.path.join(helper_dir, n) for n in os.listdir(helper_dir) if n.lower().endswith((".exe", ".dll"))}
+    want[MODEL] = model
+    for n, src in want.items():
+        dst = os.path.join(run_dir, n)
+        if os.path.islink(dst) and os.readlink(dst) == src:
+            continue
+        tmp = dst + ".new"
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        os.symlink(src, tmp)
+        os.replace(tmp, dst)
+
+
 def has_fsr4(proton_dir: str) -> bool:
-    """Can this Proton provide AMD's trained model (amdxcffx64.dll)? GE-Proton fetches it, Proton Experimental ships it, plain Proton 11
-    does neither, and then the helper refuses to run."""
+    """Can AMD's trained model run in this Proton? Proton Experimental ships it, GE-Proton knows it (find_model() gives it the file);
+    in plain Proton 11 the helper refuses to run."""
     if os.path.isfile(os.path.join(proton_dir, "contrib", "amdxcffx64.dll")):
         return True
     try:
@@ -361,11 +427,11 @@ def has_fsr4(proton_dir: str) -> bool:
 
 def find_proton(env) -> str:
     """The Proton directory to run the helper with, or ''. Not simply the game's: that one need not have AMD's model."""
-    steam = [d for d in (env.get("STEAM_COMPAT_TOOL_PATHS") or "").split(":") if d]
-    root = env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.expanduser("~/.local/share/Steam")
+    tools = [d for d in (env.get("STEAM_COMPAT_TOOL_PATHS") or "").split(":") if d]
     newest = lambda p: [int(n) for n in re.findall(r"\d+", os.path.basename(p))]      # noqa: E731
-    ge = sorted(glob.glob(os.path.join(glob.escape(root), "compatibilitytools.d", "GE-Proton*")), key=newest, reverse=True)
-    for d in [env.get("MEAT3_FG_PROTON") or ""] + steam + ge:
+    ge = sorted(glob.glob(os.path.join(glob.escape(_steam_root(env)), "compatibilitytools.d", "GE-Proton*")), key=newest, reverse=True)
+    new_ge = [d for d in ge if newest(d)[:1] >= [11]]       # 11 is what the helper was tested with
+    for d in [env.get("MEAT3_FG_PROTON") or ""] + tools + new_ge + _steam_protons(env) + ge:
         if d and os.path.isfile(os.path.join(d, "proton")) and has_fsr4(d):
             return d
     return ""
@@ -436,32 +502,49 @@ def osd_on_viewer(base_env, osd_file: str) -> tuple:
     return viewer, game
 
 
-def preflight(s: dict, *, gpus: list, viewer: str, layer_dir: str, dlss_dir: str, which=shutil.which,
-              bridge: str = BRIDGE, helper_dir: str = HELPER_DIR, prefix_dir: Optional[str] = None,
-              proton_dir: str = "") -> list:
-    from meat3.core import dlss
+INSTALL = ("Some parts of frame generation are not installed on this PC yet. Press \"Install missing parts\" in the Framenator tab, "
+           "or run: sudo /opt/meat3/update.sh")
+GET_MODEL = ("AMD's FSR 4 model is missing. It comes with \"Proton Experimental\", which is free: press \"Get Proton Experimental\" in the "
+             "Framenator tab, or install it in Steam (Library, Tools)")
+
+
+def _program(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def missing_parts(amd: bool, *, viewer: str = VIEWER, layer_dir: str = LAYER_DIR, bridge: str = BRIDGE, helper_dir: str = HELPER_DIR) -> list:
+    """Paths of meat3's own parts (and AMD's two DLLs, which the installer fetches) that are not there."""
     out = []
-    if not s.get("enabled"):
-        out.append("frame generation is turned off")
-    out += choose_cards(s, gpus)[2]
-    if s.get("generator") == "amd" and s.get("use_mv"):
-        if not (os.path.isfile(bridge) and os.access(bridge, os.X_OK)):
-            out.append(f"bridge not found or not executable: {bridge}")
-        for f in amd_files(helper_dir, prefix_dir or os.path.join(state_dir(), "fghelper-prefix")):
-            if not f["present"]:
-                out.append(f"AMD generator file missing: {f['name']} (in {helper_dir})")
-        if not proton_dir:
-            out.append("no Proton found to run AMD's helper (set STEAM_COMPAT_TOOL_PATHS or MEAT3_FG_PROTON)")
-    elif not (os.path.isfile(viewer) and os.access(viewer, os.X_OK)):
-        out.append(f"viewer not found or not executable: {viewer}")
+    if amd:
+        out += [] if _program(bridge) else [bridge]
+        out += [os.path.join(helper_dir, f["name"]) for f in amd_files(helper_dir, "") if not f["present"] and f["name"] != MODEL]
+    elif not _program(viewer):
+        out.append(viewer)
     try:
         has_manifest = any(n.endswith(".json") for n in os.listdir(layer_dir))
     except OSError:
         has_manifest = False
-    if not has_manifest:
-        out.append(f"no layer manifest (*.json) in {layer_dir}")
+    return out if has_manifest else out + [os.path.join(layer_dir, "*.json")]
+
+
+def preflight(s: dict, *, gpus: list, viewer: str, layer_dir: str, dlss_dir: str, which=shutil.which,
+              bridge: str = BRIDGE, helper_dir: str = HELPER_DIR, prefix_dir: Optional[str] = None,
+              proton_dir: str = "", model: str = "") -> list:
+    """What keeps frame generation from starting, each as one thing the user can do. [] = ready."""
+    from meat3.core import dlss
+    out = []
+    if not s.get("enabled"):
+        out.append("Frame generation is turned off")
+    out += choose_cards(s, gpus)[2]
+    amd = s.get("generator") == "amd" and bool(s.get("use_mv"))
+    if missing_parts(amd, viewer=viewer, layer_dir=layer_dir, bridge=bridge, helper_dir=helper_dir):
+        out.append(INSTALL)
+    if amd:
+        has_model = amd_files(helper_dir, prefix_dir or os.path.join(state_dir(), "fghelper-prefix"), model)[-1]["present"]
+        if not has_model or not proton_dir:
+            out.append(GET_MODEL)
     if s.get("dlss", {}).get("enabled"):
         ok = any(r["ok"] for r in dlss.installed(dlss_dir) if r["name"] == "nvngx_dlss.dll")
         if not ok:
-            out.append(f"no valid nvngx_dlss.dll in {dlss_dir}")
+            out.append("NVIDIA's nvngx_dlss.dll is not added yet. Add your copy under \"DLSS\" in the Framenator tab")
     return out

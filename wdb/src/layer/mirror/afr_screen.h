@@ -240,7 +240,7 @@ inline Judder judder(const ScreenStats& s) {
 // Pacing study 14: what a wait outcome does to the swapchain's measurement. A wait error is that frame's (missed); the
 // measurement ends only after kRetireAfterErrors errors in a row (a wait that fails at once for every id). Until 2026-11-18
 // the first VK_ERROR_DEVICE_LOST or VK_ERROR_SURFACE_LOST_KHR from a present WAIT ended it: under FIFO on X11 (RADV, Xwayland,
-// The tester's PC) vkWaitForPresentKHR returns VK_ERROR_DEVICE_LOST for one of the first ids while the device and the presents are
+// the tester's PC) vkWaitForPresentKHR returns VK_ERROR_DEVICE_LOST for one of the first ids while the device and the presents are
 // fine (mirror mode 3 of 3 runs: released=3 reported=0 missed=3 wait_err=-4), and the swapchain then stayed unmeasured for
 // the rest of the run (13 of 39 FIFO runs of the 2026-11-18 sweep). A device really lost fails its presents too, which count
 // those frames missed (Released::failed).
