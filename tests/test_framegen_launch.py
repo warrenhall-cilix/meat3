@@ -331,7 +331,7 @@ class AmdPreflightTest(unittest.TestCase):
         os.unlink(self.bridge)
         pr = self._others()
         self.assertEqual(len(pr), 1)
-        self.assertIn("bridge", pr[0])
+        self.assertEqual(pr[0], fg.INSTALL)           # one thing to do, not a path
 
     def test_bridge_not_executable(self):
         os.chmod(self.bridge, 0o644)
@@ -343,7 +343,7 @@ class AmdPreflightTest(unittest.TestCase):
             os.rename(p, p + ".off")
             pr = self._others()
             self.assertEqual(len(pr), 1, n)
-            self.assertIn(n, pr[0])
+            self.assertEqual(pr[0], fg.GET_MODEL if n == "amdxcffx64.dll" else fg.INSTALL, n)
             os.rename(p + ".off", p)
 
     def test_amdxcffx64_from_prefix(self):

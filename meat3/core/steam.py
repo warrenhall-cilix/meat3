@@ -57,9 +57,12 @@ def launch_option(environ=os.environ) -> tuple:
     return "meat3-fg %command%", "" if shutil.which("meat3-fg") else "meat3-fg is not installed here, so Steam cannot start it"
 
 
+PROTON_EXPERIMENTAL = "1493710"
+
+
 def open_link(what: str, appid: str) -> str:
-    """what: "gameproperties" or "rungameid". Returns a problem or ""."""
-    if what not in ("gameproperties", "rungameid") or not str(appid).isdigit():
+    """what: "gameproperties", "rungameid" or "install". Returns a problem or ""."""
+    if what not in ("gameproperties", "rungameid", "install") or not str(appid).isdigit():
         return "not a Steam game"
     steam = shutil.which("steam")
     if not steam:

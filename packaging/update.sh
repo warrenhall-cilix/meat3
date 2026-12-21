@@ -4,6 +4,8 @@
 #   ~/meat3/packaging/update.sh           from your own checkout, as your normal user
 # Pulls, reinstalls to /opt/meat3, rebuilds the meat3_smu module only if it changed, restarts meat3d.
 # When the Wendy's Double Baconator layer is installed, install.sh rebuilds it if (and only if) wdb/ changed.
+# Frame generation (packaging/framegen.sh) is kept: its kit is fetched again only when this version names another one, and
+# missing parts (AMD's DLLs, run-time libraries; MEAT3_FG_DEPS=1 below) are filled in.
 # The GUI/TUI update button runs the installed copy (/opt/meat3/update.sh <source>) as root via meat3d. In a user's checkout
 # git then runs as the checkout's owner so .git never gets root-owned files.
 set -euo pipefail
@@ -103,7 +105,7 @@ if [[ -e /usr/local/lib/meat3/wdb/libVkLayer_wdb_afr.so ]]; then
     fi
 fi
 [[ $EUID -eq 0 && $OWN == 0 ]] && export SUDO_USER="$OWNER"   # installer adds this user (not root) to group meat3
-"$SRC/packaging/install.sh" "${FLAGS[@]}"
+MEAT3_FG_DEPS=1 "$SRC/packaging/install.sh" "${FLAGS[@]}"
 
 echo
 echo "== done: meat3d restarted with $(g describe --always). Reopen the meat3 window (or meat3-tui)."

@@ -116,18 +116,19 @@ class FrameGenPageTest(unittest.TestCase):
         with open(bad, "wb") as f:
             f.write(fake_pe())
         # every known file always has a row saying what it is for and whether it is required
-        self.assertEqual(p.table.rowCount(), 3)
+        self.assertEqual(p.table.rowCount(), 4)
         self.assertEqual(p.table.item(0, 3).text(), "Missing (required)")
-        self.assertEqual(p.table.item(1, 3).text(), "Not added (optional)")
+        self.assertEqual(p.table.item(1, 3).text(), "Missing (required)")      # _nvngx.dll
+        self.assertEqual(p.table.item(2, 3).text(), "Not added (optional)")
         self.assertIn("Required", p.table.item(0, 1).text())
         p.import_paths([good])
-        self.assertEqual(p.table.rowCount(), 3)
+        self.assertEqual(p.table.rowCount(), 4)
         self.assertEqual(p.table.item(0, 0).text(), "nvngx_dlss.dll")
         self.assertEqual(p.table.item(0, 3).text(), "Installed")
         res = p.import_paths([bad])
         self.assertFalse(res[0]["ok"])
-        self.assertEqual(p.table.rowCount(), 4)
-        self.assertEqual(p.table.item(3, 3).text(), "Rejected: " + res[0]["problem"])
+        self.assertEqual(p.table.rowCount(), 5)
+        self.assertEqual(p.table.item(4, 3).text(), "Rejected: " + res[0]["problem"])
         self.assertTrue(res[0]["problem"])
 
     def test_warp_round_trip(self):
@@ -172,21 +173,26 @@ class FrameGenPageTest(unittest.TestCase):
         p.cmb_gen.setCurrentIndex(p.cmb_gen.findData("builtin"))
         self.assertTrue(p.sld_mult.isEnabled())
 
-    def test_amd_file_list_only_for_amd(self):
+    def test_setup_box_says_one_thing_to_do(self):
         p = self.page()
-        self.assertTrue(p.lst_amd.isHidden())
         p.cmb_gen.setCurrentIndex(p.cmb_gen.findData("amd"))
-        self.assertFalse(p.lst_amd.isHidden())
-        t = p.lst_amd
-        self.assertEqual([t.horizontalHeaderItem(i).text() for i in range(3)], ["File", "What it is for", "Status"])
-        self.assertEqual(t.rowCount(), 4)
-        self.assertEqual(t.item(0, 0).text(), "fghelper.exe")
-        self.assertEqual(t.item(3, 0).text(), "amdxcffx64.dll")
-        self.assertIn(t.item(0, 2).text(), ("Installed", "Missing (required)"))
-        self.assertFalse(p.lbl_amd_note.isHidden())
-        p.cmb_gen.setCurrentIndex(0)
-        self.assertTrue(p.lst_amd.isHidden())
-        self.assertTrue(p.lbl_amd_note.isHidden())
+        text = p.lbl_parts.text()
+        self.assertNotIn(".dll", text)                    # never a list of file names
+        self.assertNotIn(".exe", text)
+        if p.btn_parts.isVisibleTo(p):
+            self.assertIn("Install missing parts", text)
+        with mock.patch("meat3.gui.framegen.framegen.missing_parts", return_value=[]), \
+                mock.patch("meat3.gui.framegen.framegen.find_model", return_value=""):
+            p.refresh_parts()
+            self.assertIn("Proton Experimental", p.lbl_parts.text())
+            self.assertTrue(p.btn_proton.isVisibleTo(p))
+            self.assertFalse(p.btn_parts.isVisibleTo(p))
+        got = []
+        p.install_requested.connect(lambda: got.append(1))
+        with mock.patch("meat3.gui.framegen.framegen.missing_parts", return_value=["/x"]):
+            p.refresh_parts()
+            p.btn_parts.click()
+        self.assertEqual(got, [1])
 
     def test_small_window_scrolls_instead_of_overlapping(self):
         p = self.page()
@@ -197,10 +203,10 @@ class FrameGenPageTest(unittest.TestCase):
             for _ in range(3):
                 self.app.processEvents()
             self.assertEqual(p.height(), size[1])
-            rows = [p.cmb_gen, p.lst_amd, p.lbl_amd_note, p.chk_enabled, p.cmb_fg]
+            rows = [p.cmb_gen, p.chk_enabled, p.cmb_fg]
             for a, b in zip(rows, rows[1:]):
                 self.assertLess(a.geometry().bottom(), b.geometry().top(), (size, type(a).__name__))
-            self.assertGreaterEqual(p.lbl_amd_note.height(), p.lbl_amd_note.heightForWidth(p.lbl_amd_note.width()), size)
+            self.assertGreaterEqual(p.lbl_parts.height(), p.lbl_parts.heightForWidth(p.lbl_parts.width()), size)
         p.hide()
 
     def test_cap_and_osd_checkboxes_round_trip(self):

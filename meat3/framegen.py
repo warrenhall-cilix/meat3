@@ -14,7 +14,7 @@ import subprocess
 import sys
 import threading
 
-from meat3.core import dlss, framegen as core, kwinrule, mvkit, steamcmd, winecursor
+from meat3.core import dlss, framegen as core, kwinrule, mvfetch, mvkit, steamcmd, winecursor
 from meat3.core.baconator import sysfs_gpus
 from meat3.core.framegen import BRIDGE, HELPER_DIR, KWIN_SCRIPT, LAYER_DIR, VIEWER, XPASS
 
@@ -256,8 +256,10 @@ class AmdSession:
         env.update(self.p["helper_env"])
         try:        # Proton does not create the folder of its prefix itself (seen 2026-12-14: FileNotFoundError on pfx.lock)
             os.makedirs(env["STEAM_COMPAT_DATA_PATH"], exist_ok=True)
+            if self.p.get("helper_from"):
+                core.link_helper(*self.p["helper_from"])
         except (KeyError, OSError) as e:
-            self._w(f"helper prefix folder: {e}")
+            self._w(f"helper folder: {e}")
             return
         while not self.stop.is_set() and self.bridge.poll() is None:
             try:
@@ -304,8 +306,10 @@ def plan(s: dict) -> dict:
     fg_pci, game_pci, problems = core.choose_cards(s, gpus)
     amd = s.get("generator") == "amd" and bool(s.get("use_mv"))
     proton = core.find_proton(os.environ) if amd else ""
+    model = core.find_model(os.environ, proton, HELPER_DIR, _prefix_dir()) if amd else ""
     problems = list(core.preflight(s, gpus=gpus, viewer=VIEWER, layer_dir=LAYER_DIR, dlss_dir=dlss.dlss_dir(),
-                                   bridge=BRIDGE, helper_dir=HELPER_DIR, prefix_dir=_prefix_dir(), proton_dir=proton))
+                                   bridge=BRIDGE, helper_dir=HELPER_DIR, prefix_dir=_prefix_dir(), proton_dir=proton,
+                                   model=model))
     refresh = display_refresh(s.get("output", "")) if s.get("cap_to_refresh") else 0.0
     cap = core.fps_cap(dict(s, generator="amd" if amd else s.get("generator")), refresh)
     osd = core.fg_osd_file() if s.get("osd_generated") else ""
@@ -324,8 +328,9 @@ def plan(s: dict) -> dict:
                                  pin=os.environ.get("MEAT3_FG_LAYERED") == "1")
     if amd:
         del plan_["viewer_cmd"]
-        plan_.update(bridge_cmd=core.bridge_argv(fg_pci, bridge=BRIDGE), helper_dir=HELPER_DIR,
-                     helper_cmd=core.helper_argv(proton, helper_dir=HELPER_DIR, osd_file=osd),
+        run_dir = core.helper_run_dir(HELPER_DIR, model)
+        plan_.update(bridge_cmd=core.bridge_argv(fg_pci, bridge=BRIDGE), helper_dir=run_dir, helper_from=(HELPER_DIR, model, run_dir),
+                     helper_cmd=core.helper_argv(proton, helper_dir=run_dir, osd_file=osd),
                      helper_env=core.helper_env(fg_pci, prefix_dir=_prefix_dir(), base_env=os.environ))
         if os.environ.get("MEAT3_FG_OSD_ON_HELPER") != "0":      # MangoHud after generation, not before it; "0" turns it off
             osd_helper, osd_game = core.osd_on_helper(os.environ)
@@ -363,7 +368,7 @@ def prepare(cmd: list) -> tuple:
     motion = steamcmd.has_motion_vectors(p["game"])
     app = os.environ.get("SteamAppId", "")
     layered = False
-    if not motion and os.environ.get("MEAT3_FG_WITHOUT_MOTION") != "1":     # The tester's rule, 2026-12-19; the variable is for tests
+    if not motion and os.environ.get("MEAT3_FG_WITHOUT_MOTION") != "1":     # the tester's rule, 2026-12-19; the variable is for tests
         why = mvkit.problem(app, p["game"])
         if why:
             raise _Problems([why])
@@ -372,8 +377,13 @@ def prepare(cmd: list) -> tuple:
         raise _Problems(["frame generation is already running for another game"])
     env = steamcmd.game_environment(os.environ)
     if layered:
-        p["pre"] += mvkit.wrap(app, p["game"], core.data_dir(), os.getcwd())
-        env["MEAT3_FG_LAYERED"] = "1"
+        how = mvkit.recipe(app, p["game"])
+        p["pre"] += mvkit.wrap(app, p["game"], core.data_dir(), how.get("cwd") or os.getcwd())
+        if how:
+            p["game"], p["rest"] = how["game"], how["args"] + p["rest"]
+            env.update(how["env"])
+        if how.get("pin", True):
+            env["MEAT3_FG_LAYERED"] = "1"
     return steamcmd.without_container(p), env, motion
 
 
@@ -489,11 +499,43 @@ def _plain(cmd: list):
     os.execvp(cmd[0], cmd)
 
 
+def motion_cmd(argv: list) -> int:
+    """meat3-fg motion [status | install [--dest DIR] [--from ZIP] | remove [--dest DIR]]"""
+    act, opts = (argv[0] if argv else "status"), argv[1:]
+    given = dict(zip(opts[::2], opts[1::2]))
+    if act not in ("status", "install", "remove") or len(opts) % 2 or set(given) - {"--dest", "--from"}:
+        print("usage: meat3-fg " + motion_cmd.__doc__[len("meat3-fg "):], file=sys.stderr)
+        return 2
+    if act == "status":
+        todo = mvkit.missing()
+        print("\n".join(todo) if todo else f"ready: {mvkit.kit_dir()}")
+        return 1 if todo else 0
+    dest = os.path.abspath(given.get("--dest") or mvkit.user_kit())
+    if act == "remove":
+        mvfetch.remove(dest)
+        return 0
+    if mvfetch.installed(dest):
+        print(f"motion data files: already there ({dest})")
+        return 0
+    print(f"motion data files: d4r {mvfetch.VERSION} (GPL-3.0) from {given.get('--from') or mvfetch.URL}, {mvfetch.SIZE_TEXT}", flush=True)
+    why = mvfetch.install(dest, source=given.get("--from", ""))
+    print(f"motion data files: NOT installed: {why}" if why else f"motion data files: installed in {dest}")
+    return 1 if why else 0
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["motion"]:
+        return motion_cmd(argv[1:])
     if argv[:1] == ["doctor"]:
         try:
-            problems = plan(_settings())["problems"]
+            s = _settings()
+            problems = plan(s)["problems"]
+            amd = s.get("generator") == "amd" and bool(s.get("use_mv"))
+            if core.INSTALL in problems:
+                problems += [f"(missing: {p})" for p in core.missing_parts(amd)]
+            if s.get("use_mv"):
+                problems += [f"for games that need meat3's motion data files: {t}" for t in mvkit.missing()]
         except Exception as e:
             problems = [f"error: {e}"]
         print("\n".join(problems) if problems else "ready")
@@ -501,7 +543,8 @@ def main(argv=None) -> int:
     if argv[:1] == ["kwin-rule"]:
         act = argv[1] if len(argv) > 1 else "status"
         if act not in ("install", "remove", "status"):
-            print("usage: meat3-fg kwin-rule [install|remove|status]", file=sys.stderr)
+            print("usage: meat3-fg kwin-rule [install|remove|status]\n"
+              "       meat3-fg motion [status|install|remove]", file=sys.stderr)
             return 2
         try:
             if act != "status":
@@ -517,7 +560,8 @@ def main(argv=None) -> int:
     if argv[:1] == ["--"]:
         argv = argv[1:]
     if not argv:
-        print("usage: meat3-fg [--dry-run] [--] CMD [ARGS...] | meat3-fg doctor | meat3-fg kwin-rule [install|remove|status]", file=sys.stderr)
+        print("usage: meat3-fg [--dry-run] [--] CMD [ARGS...] | meat3-fg doctor | meat3-fg kwin-rule [install|remove|status]\n"
+              "       meat3-fg motion [status|install|remove]", file=sys.stderr)
         return 2
     cwd = os.environ.get("MEAT3_CWD")
     if cwd and os.path.isdir(cwd):

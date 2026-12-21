@@ -71,6 +71,9 @@ The package is not signed yet, hence `SigLevel = Optional TrustAll`; a signing k
 | `--no-kmod` | Don't build or rebuild `meat3_smu` |
 | `--baconator` | Build and install the Wendy's Double Baconator Vulkan layer, even without two AMD GPUs, and rebuild it |
 | `--no-baconator` | Don't install or update the layer. An installed layer is left as it is |
+| `--framegen` | Install frame generation on the second GPU (the Framenator tab), even without two graphics cards |
+| `--no-framegen` | Don't install or update frame generation. An installed set is left as it is |
+| `--framegen-motion` | Also download the motion data files (d4r 0.1.5, 176 MB, about 480 MB on disk) |
 | `--no-deps` | Don't install distro packages |
 | `--uninstall` | Remove meat³. Keeps `/etc/meat3/config.json` |
 
@@ -143,6 +146,26 @@ The buttons in the desktop app and TUI only work for the user who installed meat
 the daemon runs the installer as root. To work on meat³ itself, use your own checkout and
 `packaging/update.sh` or `packaging/install.sh` in it.
 
+### Frame generation (the Framenator tab)
+
+On a desktop with two or more graphics cards the installer also puts frame generation in `/usr/local/lib/meat3-fg`;
+updates keep it. It is one prebuilt kit of meat³'s own programs (built by `packaging/build-fgkit.sh`, about 5 MB,
+checked against the SHA-256 sum in `packaging/framegen.sh`) and AMD's two signed FSR 4 DLLs, downloaded from AMD's
+FidelityFX SDK on GitHub and checked the same way. Nothing is downloaded again while it is unchanged. Without the kit the
+installer builds the Linux programs itself; AMD's generator then stays unavailable. A failure never stops the install.
+
+What you add yourself, in the tab:
+- **NVIDIA's `nvngx_dlss.dll` and `_nvngx.dll`.** meat³ never ships or downloads NVIDIA files. `nvngx_dlss.dll` is in
+  any DLSS game's folder (310.7.0 is the tested version); `_nvngx.dll` is in NVIDIA's Windows driver package
+  (open the `.exe` with an archive program, folder `Display.Driver`).
+- **The motion data files** (button "Download motion data", or `--framegen-motion`): d4r's release from its own GitHub
+  page, GPL-3.0. Games that need motion vectors do not get generated frames without them.
+- **AMD's FSR 4 model** comes with Proton Experimental (free, Steam Library → Tools); the tab has a button for it.
+
+Variables for testing: `MEAT3_FG_PROGRAMS=<kit file>` installs a given kit (its `.sha256` beside it is checked),
+`MEAT3_FG_MOTION_ZIP=<d4r zip>` uses a downloaded d4r zip. `packaging/fg-preflight.sh` sets the whole thing up in one
+folder without root.
+
 ## Uninstalling
 
 ```sh
@@ -155,6 +178,7 @@ This removes:
 - the commands;
 - the desktop entry;
 - the Wendy's Double Baconator layer and its manifest;
+- frame generation (`/usr/local/lib/meat3-fg`) and the motion data files in your `~/.local/share/meat3`;
 - the `meat3_smu` DKMS module.
 
 It keeps:

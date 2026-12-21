@@ -11,6 +11,7 @@
 # citests   the workflow's test step in a bare Arch container (python, git, sudo only), run as an unprivileged user.
 # workflow  actionlint on .github/workflows/release.yml, and a check that the kit and library names the workflow and the
 #           PKGBUILD expect are what wdb/scripts/package.sh and build-sniper.sh produce (reads wdb/dist/ when present).
+# Env: E2E_FG_AMD=<folder with AMD's two signed DLLs>, E2E_FG_D4R=<d4r-0.1.5-linux.zip> for the frame generation case
 # Env: E2E_KEEP=1 keeps the work directory; E2E_LAYER_SO=path uses that x86_64 ELF as the "prebuilt" layer in the arch case
 #      (default: a stand-in ELF built in the container); E2E_LOG=dir writes the container logs there.
 # The container sees a copy of the working tree (uncommitted changes included), never the tree itself. systemctl is a
@@ -31,7 +32,7 @@ if [[ "${1:-}" == --inner-debian || "${1:-}" == --inner-arch ]]; then
     skipped() { echo "  skip  $*"; [[ "${E2E_ALLOW_SKIP:-0}" == 1 ]] || bad "skipped: $* (E2E_ALLOW_SKIP=1 allows it)"; }
     finish() { echo "== $PASS ok, $FAIL failed"; [[ $FAIL == 0 ]]; }
     # the launchers install.sh and the PKGBUILD both promise
-    LAUNCHERS="meat3d meat3 meat3-tui meat3-web meat3-cotune meat3-gputune meat3-skutable meat3-smufw meat3-fasttiming meat3-stress meat3-bin meat3-baconator"
+    LAUNCHERS="meat3d meat3 meat3-tui meat3-web meat3-cotune meat3-gputune meat3-skutable meat3-smufw meat3-fasttiming meat3-stress meat3-bin meat3-baconator meat3-fg"
 fi
 
 # ---- Debian ------------------------------------------------------------------------------------------------------
@@ -76,6 +77,7 @@ if [[ "${1:-}" == --inner-debian ]]; then
     check "no layer without --baconator and without AMD GPUs" test ! -e /usr/local/lib/meat3/wdb -a ! -e /etc/vulkan/implicit_layer.d/VkLayer_wdb_afr.json
     check "install.sh did not print a layer line" bash -c "! grep -q 'Baconator' $OUT/d1.log"
     check "python3 -m meat3.daemon --once runs" bash -c "cd /opt/meat3 && sudo python3 -m meat3.daemon --once >$OUT/once.json 2>$OUT/once.err && test -s $OUT/once.json"
+    check "no frame generation on a machine without two graphics cards" test ! -e /usr/local/lib/meat3-fg
     check "meat3-baconator doctor says no manifest" bash -c "meat3-baconator doctor 2>&1 | grep -q 'manifest VkLayer_wdb_afr.json not found'"
 
     echo "== D2 install.sh --headless --baconator (no docker or podman here: container build, then the release kit, then a native build)"
@@ -229,11 +231,47 @@ PYEOF
     sudo /opt/meat3/update.sh >"$OUT/d4h3.log" 2>&1 && ok "by hand, without an argument and with the clone deleted: exit 0" || { bad "update by hand exited $?"; tail -30 "$OUT/d4h3.log"; }
     check "the clone is back" test -d /var/lib/meat3/src/.git
 
+    echo "== D4i frame generation (packaging/framegen.sh): install, second run, failed download, update, motion data"
+    if [[ -f /in/fgkit.tar.gz && -d /in/amd ]]; then
+        # two discrete cards in a fake sysfs; this container is arm64, the kit is x86_64 (files are only copied)
+        for s in 0000:03:00.0 0000:07:00.0; do mkdir -p /tmp/fgsys/bus/pci/devices/$s
+            printf '0x030000\n' >/tmp/fgsys/bus/pci/devices/$s/class; printf '0x1002\n' >/tmp/fgsys/bus/pci/devices/$s/vendor
+            printf '0x7550\n' >/tmp/fgsys/bus/pci/devices/$s/device; done
+        FGENV=(MEAT3_FG_KIT_URL=file:///in/fgkit.tar.gz MEAT3_FG_KIT_SHA256="$(sha256sum /in/fgkit.tar.gz | cut -d' ' -f1)"
+               MEAT3_FG_AMD_URL=file:///in/amd MEAT3_FG_SYS=/tmp/fgsys MEAT3_FG_ARCH=x86_64)
+        FG=/usr/local/lib/meat3-fg
+        env "${FGENV[@]}" ./packaging/install.sh --no-deps --no-kmod --desktop >"$OUT/d4i.log" 2>&1 && ok "exit 0" || { bad "install.sh exited $?"; tail -30 "$OUT/d4i.log"; }
+        check "installed by itself on two cards" has "$OUT/d4i.log" 'two graphics cards found'
+        for f in twviewer fgbridge xpass fgh-above.js curfix.exe layers/libVkLayer_wdb_afr.so layers/VkLayer_wdb_afr_tw.json fghelper/fghelper.exe \
+                 fghelper/amd_fidelityfx_loader_dx12.dll fghelper/amd_fidelityfx_framegeneration_dx12.dll motion/d4r/nvngx.dll licenses/d4r/SOURCE.txt; do
+            check "$FG/$f" test -f $FG/$f; done
+        check "programs executable, files readable by all" bash -c "test -x $FG/twviewer -a -x $FG/fgbridge && sudo -u nobody cat $FG/layers/VkLayer_wdb_afr_tw.json >/dev/null"
+        check "the manifest names the library next to it" bash -c "grep -q '\"library_path\": \"./libVkLayer_wdb_afr.so\"' $FG/layers/VkLayer_wdb_afr_tw.json"
+        check "no NVIDIA DLL installed" bash -c "! find $FG -iname 'nvngx_dlss*' -o -iname '_nvngx.dll' | grep -q ."
+        check "meat3 finds the installed set" bash -c "cd /opt/meat3 && python3 -c 'from meat3.core import framegen as f; import sys; sys.exit(bool(f.VIEWER != \"$FG/twviewer\" or f.missing_parts(True) or f.missing_parts(False)))'"
+        stamp0="$(cat $FG/STAMP)"; m0="$(stat -c %Y.%i $FG/twviewer)"
+        env "${FGENV[@]}" ./packaging/install.sh --no-deps --no-kmod >"$OUT/d4i2.log" 2>&1 && ok "second run: exit 0" || { bad "second run exited $?"; tail -20 "$OUT/d4i2.log"; }
+        check "second run: nothing replaced" bash -c "[ \"\$(stat -c %Y.%i $FG/twviewer)\" = '$m0' ] && grep -q kept $FG/STAMP && grep -q '${stamp0%% *}' $FG/STAMP"
+        check "second run: AMD's DLLs not fetched again" bash -c "! grep -q 'downloaded from AMD' $OUT/d4i2.log"
+        env "${FGENV[@]}" MEAT3_FG_KIT_URL=file:///in/no-such-kit.tar.gz ./packaging/install.sh --no-deps --no-kmod >"$OUT/d4i3.log" 2>&1 && ok "failed download: install exit 0" || { bad "failed download stopped the install ($?)"; tail -20 "$OUT/d4i3.log"; }
+        check "failed download: the installed set is kept" bash -c "grep -q 'keeping the programs that are installed' $OUT/d4i3.log && test -x $FG/twviewer"
+        sudo env "${FGENV[@]}" bash -c "cd / && /opt/meat3/update.sh /home/tester/meat3" >"$OUT/d4i4.log" 2>&1 && ok "update: exit 0" || { bad "update exited $?"; tail -30 "$OUT/d4i4.log"; }
+        check "update keeps frame generation" bash -c "grep -q 'installed, updating it' $OUT/d4i4.log && test -x $FG/twviewer"
+        if [[ -f /in/d4r.zip ]]; then
+            env "${FGENV[@]}" MEAT3_FG_MOTION_ZIP=/in/d4r.zip ./packaging/install.sh --no-deps --no-kmod --framegen-motion >"$OUT/d4i5.log" 2>&1 && ok "--framegen-motion: exit 0" || { bad "--framegen-motion exited $?"; tail -20 "$OUT/d4i5.log"; }
+            check "motion data in $FG/kit, without d4r's install.sh and NVIDIA DLLs" bash -c "test -f $FG/kit/dxgi.dll -a -f $FG/kit/d4r/nvngx.dll -a -f $FG/kit-fsr/amd_fidelityfx_upscaler_dx12.dll -a ! -e $FG/kit/install.sh"
+            check "meat3-fg motion status names only the NVIDIA files" bash -c "meat3-fg motion status >$OUT/motion.txt 2>&1; grep -q nvngx_dlss.dll $OUT/motion.txt && grep -q _nvngx.dll $OUT/motion.txt && ! grep -q 'not downloaded' $OUT/motion.txt"
+        else skipped "motion data (no d4r zip given: E2E_FG_D4R)"; fi
+    else
+        skipped "frame generation (no kit in dist/ or no AMD DLLs: run packaging/build-fgkit.sh, set E2E_FG_AMD)"
+    fi
+
     echo "== D5 --uninstall"
     ./packaging/install.sh --uninstall >"$OUT/d5.log" 2>&1 && ok "exit 0" || { bad "uninstall exited $?"; tail -20 "$OUT/d5.log"; }
     sudo pkill -f meat3.daemon || true
     for f in $LAUNCHERS; do check "launcher $f removed" test ! -e /usr/local/bin/$f; done
     check "/opt/meat3 and meat3's own clone removed" test ! -e /opt/meat3 -a ! -e /var/lib/meat3/src
+    check "frame generation removed" test ! -e /usr/local/lib/meat3-fg
     check "layer library, directory and manifest removed" bash -c "test ! -e /usr/local/lib/meat3 && test ! -e $MAN"
     check "units, tmpfiles entry removed" test ! -e /etc/systemd/system/meat3d.service -a ! -e /etc/systemd/system/meat3-web.service -a ! -e /etc/tmpfiles.d/meat3.conf
     check "config kept, as the message says" test -s /etc/meat3/config.json
@@ -397,6 +435,11 @@ DF
     mkdir -p "$LOGDIR/debian"; chmod 777 "$LOGDIR/debian"
     local kitm=(); local kit; kit="$(ls "$REPO"/wdb/dist/wdb-*-x86_64.tar.gz 2>/dev/null | head -n 1 || true)"
     [[ -n "$kit" ]] && kitm=(-v "$kit:/in/kit.tar.gz:ro")
+    # frame generation: the kit from packaging/build-fgkit.sh, AMD's two DLLs (E2E_FG_AMD folder), d4r's zip (E2E_FG_D4R)
+    kit="$(ls "$REPO"/dist/meat3-fg-*-x86_64.tar.gz 2>/dev/null | head -n 1 || true)"
+    [[ -n "$kit" ]] && kitm+=(-v "$kit:/in/fgkit.tar.gz:ro")
+    [[ -n "${E2E_FG_AMD:-}" ]] && kitm+=(-v "$E2E_FG_AMD:/in/amd:ro")
+    [[ -n "${E2E_FG_D4R:-}" ]] && kitm+=(-v "$E2E_FG_D4R:/in/d4r.zip:ro")
     docker run --rm -e E2E_ALLOW_SKIP ${kitm[@]+"${kitm[@]}"} -v "$LOGDIR/debian:/out" -v "$WORK/tree.tar:/in/tree.tar:ro" -v "$HERE/packaging_docker.sh:/in/run.sh:ro" -u tester -w /home/tester \
         meat3-e2e-debian bash -c 'sudo apt-get update -qq >/dev/null; bash /in/run.sh --inner-debian' 2>&1 | tee "$LOGDIR/debian.log" || rc=$?
     [[ ${PIPESTATUS[0]} == 0 ]] || rc=1

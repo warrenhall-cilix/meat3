@@ -119,6 +119,7 @@ class MainWindow(QMainWindow):
         self.exp_tabs.addTab(self.framegen, FRAMEGEN_TITLE)
         self.experimental.accepted_changed.connect(self.framegen.set_experimental)
         self.framegen.open_experimental.connect(lambda: self.show_page(self.experimental))
+        self.framegen.install_requested.connect(self.install_framegen)
         self.tabs.addTab(self.exp_tabs, "Experimental")
         self.system = SystemPage(self.link)
         self.tabs.addTab(self.system, SYSTEM_TITLE)
@@ -342,6 +343,15 @@ class MainWindow(QMainWindow):
         if new and seen:                      # not the backlog at connect time: say it out loud
             from meat3.gui.guards import alert_text
             self.statusBar().showMessage("⚠ " + alert_text(new[-1]), 15000)
+
+    def install_framegen(self):
+        """The Framenator tab's "Install missing parts": meat3's update installs them (packaging/framegen.sh)."""
+        def done(r):
+            self.statusBar().showMessage(("Installing frame generation: " + str(r.get("msg", ""))) if r.get("ok")
+                                         else f"Could not start the install: {r.get('msg', '')}", 15000)
+            if r.get("ok"):
+                self.show_updates()
+        self.link.request({"cmd": "update_start"}, done)
 
     def show_updates(self):
         dlg = getattr(self, "_upd_dlg", None)

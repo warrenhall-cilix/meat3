@@ -6,7 +6,9 @@ import os
 import re
 import subprocess
 
-CURFIX = os.environ.get("MEAT3_FG_CURFIX") or "/usr/lib/meat3/wdb/curfix.exe"
+from meat3.core.framegen import place
+
+CURFIX = place("MEAT3_FG_CURFIX", "curfix.exe")
 _NTDLL = re.compile(rb"(/\S.*)/lib(?:64)?/wine/x86_64-unix/ntdll\.so")
 _DROP = ("LD_PRELOAD", "VK_", "ENABLE_", "WDB_", "MANGOHUD", "WINESERVERSOCKET", "WINEDLLOVERRIDES")
 
