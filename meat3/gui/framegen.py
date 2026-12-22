@@ -340,16 +340,17 @@ class FrameGenPage(QWidget):
             motion_todo = mvkit.missing(self._dir()) if self.chk_mv.isChecked() else []
             kit = mvkit.kit_dir()
         except Exception as e:
-            missing, model, motion_todo, kit = [f"check failed: {e}"], "-", [], ""
+            missing, proton, model, motion_todo, kit = [f"check failed: {e}"], "", "-", [], ""
+        need_proton = amd and not (model and proton)      # as preflight(): either one missing gives the "Get Proton Experimental" warning
         if missing:
             self.lbl_parts.setText("Some parts of frame generation are not installed yet. Press \"Install missing parts\".")
-        elif amd and not model:
+        elif need_proton:
             self.lbl_parts.setText("AMD's FSR 4 model is missing: it comes with Proton Experimental. Press \"Get Proton Experimental\", "
                                    "let Steam install it, then come back.")
         else:
             self.lbl_parts.setText("All parts are installed.")
         self.btn_parts.setVisible(bool(missing))
-        self.btn_proton.setVisible(not missing and amd and not model)
+        self.btn_proton.setVisible(not missing and need_proton)
         if self._motion_progress >= 0:
             text = f"Downloading motion data: {self._motion_progress * 100 // mvfetch.SIZE}%"
         elif not self.chk_mv.isChecked():
@@ -517,10 +518,12 @@ class FrameGenPage(QWidget):
 
     def refresh_status(self) -> None:
         try:
+            proton = framegen.find_proton(os.environ)
+            model = framegen.find_model(os.environ, proton, HELPER_DIR, self._prefix_dir())
             problems = list(framegen.preflight(self.settings, gpus=self.gpus, viewer=VIEWER, layer_dir=LAYER_DIR,
                                                dlss_dir=self._dir(), bridge=BRIDGE, helper_dir=HELPER_DIR,
                                                prefix_dir=self._prefix_dir(),
-                                               proton_dir=framegen.find_proton(os.environ)))
+                                               proton_dir=proton, model=model))
         except Exception as e:
             problems = [f"check failed: {e}"]
         if self._load_note:
