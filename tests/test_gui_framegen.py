@@ -194,6 +194,30 @@ class FrameGenPageTest(unittest.TestCase):
             p.btn_parts.click()
         self.assertEqual(got, [1])
 
+    def _amd_page(self, model: str, proton: str):
+        """The page on AMD's generator with every other part installed. Returns (page, status text)."""
+        patch = lambda n, v: mock.patch("meat3.gui.framegen.framegen." + n, return_value=v)      # noqa: E731
+        with patch("missing_parts", []), patch("find_model", model), patch("find_proton", proton):
+            p = self.page()
+            p.chk_dlss.setChecked(True)
+            p.chk_mv.setChecked(True)
+            p.cmb_gen.setCurrentIndex(p.cmb_gen.findData("amd"))
+            p.refresh_parts()
+            p.refresh_status()
+        self.assertEqual((p.settings["generator"], p.settings["use_mv"]), ("amd", True))
+        return p, p.lbl_status.text()
+
+    def test_no_model_warning_when_the_model_is_there(self):
+        p, status = self._amd_page("/steam/Proton - Experimental/contrib/amdxcffx64.dll", "/steam/Proton - Experimental")
+        self.assertNotIn("Proton Experimental", status)
+        self.assertFalse(p.btn_proton.isVisibleTo(p))
+
+    def test_model_warning_always_comes_with_its_button(self):
+        for model, proton in (("", "/ge"), ("/prefix/amdxcffx64.dll", ""), ("", "")):
+            p, status = self._amd_page(model, proton)
+            self.assertIn("Proton Experimental", status, (model, proton))
+            self.assertTrue(p.btn_proton.isVisibleTo(p), (model, proton))
+
     def test_small_window_scrolls_instead_of_overlapping(self):
         p = self.page()
         p.cmb_gen.setCurrentIndex(p.cmb_gen.findData("amd"))
